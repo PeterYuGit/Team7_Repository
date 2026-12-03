@@ -17,7 +17,7 @@ All code locations below are proposed, not evidence that files exist. NI = NOT I
 | FR-07 | Large: reinforced | UC-01; Classification Rules | classification_rules.py | IT-04 | NI |
 | FR-08 | Flag overweight books | UC-01 A4, UC-03; Rules, Packing Workflow; ADR-02/03 | classification_rules.py, packing_workflow.py | IT-03, IT-06 | NI; Q7/Q9 |
 | FR-09 | Reject weight <=0 or >70 lb | UC-01 A3; Rules, Scale Reader; ADR-02/03 | classification_rules.py, scale_reader.py | IT-03 | NI |
-| FR-10 | Save measurements, packaging, status and override reason | UC-01/02/03; Packing/Inspection Workflow, Record Gateway | packing_workflow.py, inspection_workflow.py, record_gateway.py | IT-01/02/05/07/08/09/12/14 | NI; Q5 |
+| FR-10 | Save measurements, packaging, status and override reason | UC-01/02/03; Packing/Inspection Workflow, Record Gateway | packing_workflow.py, inspection_workflow.py, record_gateway.py | IT-01/02/05/07/08/09/12/14; IT-15 for UC-01 A1 | NI; Q5 |
 | FR-11 | Allow packaging override | UC-02; Packing Workflow, UI | packing_workflow.py, station_ui.py | IT-07 | NI; valuable override Q8 excluded |
 | FR-12 | Require written override reason | UC-02 A1; Packing Workflow, UI | packing_workflow.py, station_ui.py | IT-07 | NI |
 | FR-13 | Record Pass/Fail; hold until Pass | UC-03; Inspection Workflow, Record Gateway | inspection_workflow.py, record_gateway.py | IT-08/09 | NI; eligibility observation pending |
@@ -43,14 +43,14 @@ All code locations below are proposed, not evidence that files exist. NI = NOT I
 |---|---|---|
 | ADR-01 layered style | main.py constructs components; in-process calls across P2 boundaries | Interface proposal and scaffold exist; actual dependency wiring NOT IMPLEMENTED |
 | ADR-02 scale integration | Scale Reader and manual fallback through Packing Workflow | P2 S-01 simulator; IT-02/13 NOT RUN; physical hardware unresolved |
-| ADR-03 configurable rules | classification_rules.py and root rules.json; startup validation | NOT IMPLEMENTED; IT-04/05/06 cover behavior only; NONE for configuration loading and invalid configuration startup |
+| ADR-03 configurable rules | classification_rules.py and root rules.json; startup validation | NOT IMPLEMENTED; IT-04/05/06 plan behavior checks; IT-16 plans configuration loading and invalid startup checks |
 
 ## Gap analysis and update procedure
 
 - Q3/Q5: hardware and external shipping protocol unresolved. Controlled adapters permit workflow tests but not live compatibility claims.
 - Q7/Q9: scale tolerance and inspection threshold policy unresolved; ambiguous cases cannot receive strict pass/fail until agreed.
 - Q2/Q6, Q4, Q8: inspector arrangements, repackaging and valuable override approval remain open. No claim of verification.
-- Missing record, definite failed write and unknown write outcome: IT-12 covers planned failure handling only; unknown outcome/retry policy pending. Missing-record case needs an explicit fixture and assertion.
+- IT-12 plans lookup and definite write failure checks. IT-15 plans a separate missing-record fixture and verifies absence of writes. Unknown outcome and retry policy remain pending.
 - QR-01 through QR-04 full verification remains absent. Do not substitute smoke tests or boundary cases for the specified trials.
 - For each accepted contribution, replace proposed paths with actual file/symbol references and record commit SHA, test IDs, results and evidence paths. Mark PARTIAL, NOT VERIFIED, VERIFIED or DRIFTS only when supported; document deviations in P3 §3.3 and gaps in §5. Never treat a planned test as a passing test.
 - Keep P2 baseline unchanged. Update the P3 report from this matrix after review and execution. Current scaffold smoke test verifies launch only, not functional requirements.

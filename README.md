@@ -15,9 +15,10 @@ From the repository root, create and activate a virtual environment for your she
 | macOS Bash or Zsh | `python3 -m venv .venv` | `source .venv/bin/activate` |
 | Fish on Linux or macOS | `python3 -m venv .venv` | `source .venv/bin/activate.fish` |
 
-With the environment active, install the requirements, launch the scaffold, and run the tests.
+With the environment active, confirm the selected Python version, install the requirements, launch the scaffold, and run the tests. Check that the test output includes `test_module_launches_from_repository_root` and a nonzero test count.
 
 ```sh
+python --version
 python -m pip install -r requirements.txt
 python -m src.main
 python -m unittest discover -s tests -v
@@ -27,13 +28,14 @@ python -m unittest discover -s tests -v
 
 - Prefer platform-independent Python APIs and dependencies that support all three target operating systems. Use `pathlib.Path` to build paths from the repository, application, or user configuration. Use explicit `encoding="utf-8"` for application text files and Python APIs for tasks that would otherwise require OS-specific shell commands.
 - Keep device discovery, serial I/O, and platform-specific disconnect handling inside the Scale Reader. The workflow receives a stable weight or an unavailable outcome and handles manual fallback through the P2 interface. [P2 architecture](docs/p2/section-6-architecture.md#63-component-view)
-- The CI workflow is configured to run the current `unittest` suite on pushes and pull requests with Python 3.12 and 3.14 on Ubuntu, Windows, and macOS. The suite currently checks the entry point. Hosted results are pending. [CI workflow](.github/workflows/ci.yml) · [GitHub Actions Python testing guide](https://docs.github.com/en/actions/tutorials/build-and-test-code/python)
+- The CI workflow runs the `unittest` suite on pushes and pull requests with Python 3.12 and 3.14 on Ubuntu, Windows, and macOS. The suite currently checks the entry point. Check hosted results for the exact revision under review. [CI workflow](.github/workflows/ci.yml) · [GitHub Actions Python testing guide](https://docs.github.com/en/actions/tutorials/build-and-test-code/python)
 
 ## Repository layout
 
 - `src/` holds the flat Python package. `src/main.py` is the entry point and will wire the station components together.
 - `tests/` holds automated checks. The Phase 1 smoke test runs the documented entry point.
 - `docs/p3/interface-proposal.md` lists the planned component locations, ownership references, dependency boundaries, and contracts for team review.
+- `docs/p3/integration-test-plan.md` covers component integration, PR review, test evidence, and the clean-clone release procedure. [P3 integration and release plan](docs/p3/integration-test-plan.md)
 - `docs/p1/`, `docs/p2/`, and `spikes/` contain the project baseline and prototype evidence.
 
 The ownership table in the P3 interface proposal records provisional assignments pending confirmation by Patrick Paul and lists P2 references separately. The dependency boundaries follow the P2 architecture. [P3 interface proposal](docs/p3/interface-proposal.md#component-locations-and-provisional-p3-ownership) · [P2 architecture](docs/p2/section-6-architecture.md#63-component-view)

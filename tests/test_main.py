@@ -11,6 +11,7 @@ class EntryPointTests(unittest.TestCase):
             cwd=Path(__file__).resolve().parents[1],
             capture_output=True,
             text=True,
+            timeout=15,
             check=False,
         )
 
