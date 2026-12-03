@@ -1,0 +1,45 @@
+# BookPack
+
+BookPack helps bookstore staff weigh and measure books, choose packaging, and record inspection outcomes at the packing station. The Phase 1 entry point displays the setup status. Station workflows and external connections are pending integration.
+
+## Run locally
+
+Windows and Linux are the primary targets. macOS is a secondary target. The proposed team baseline is Python 3.12 or newer, pending compatibility verification. Phase 1 was tested locally on Linux with Python 3.12.15 and 3.14.10 and uses only the standard library.
+
+From the repository root, create and activate a virtual environment for your shell. [Python virtual environment documentation](https://docs.python.org/3.12/library/venv.html#how-venvs-work)
+
+| Platform and shell | Create | Activate |
+| --- | --- | --- |
+| Windows PowerShell | `py -3 -m venv .venv` | `.\.venv\Scripts\Activate.ps1` |
+| Linux Bash or Zsh | `python3 -m venv .venv` | `source .venv/bin/activate` |
+| macOS Bash or Zsh | `python3 -m venv .venv` | `source .venv/bin/activate` |
+| Fish on Linux or macOS | `python3 -m venv .venv` | `source .venv/bin/activate.fish` |
+
+With the environment active, install the requirements, launch the scaffold, and run the tests.
+
+```sh
+python -m pip install -r requirements.txt
+python -m src.main
+python -m unittest discover -s tests -v
+```
+
+## Portability and verification
+
+- Prefer platform-independent Python APIs and dependencies that support all three target operating systems. Use `pathlib.Path` to build paths from the repository, application, or user configuration. Use explicit `encoding="utf-8"` for application text files and Python APIs for tasks that would otherwise require OS-specific shell commands.
+- Keep device discovery, serial I/O, and platform-specific disconnect handling inside the Scale Reader. The workflow receives a stable weight or an unavailable outcome and handles manual fallback through the P2 interface. [P2 architecture](docs/p2/section-6-architecture.md#63-component-view)
+- The CI workflow is configured to run the current `unittest` suite on pushes and pull requests with Python 3.12 and 3.14 on Ubuntu, Windows, and macOS. The suite currently checks the entry point. Hosted results are pending. [CI workflow](.github/workflows/ci.yml) · [GitHub Actions Python testing guide](https://docs.github.com/en/actions/tutorials/build-and-test-code/python)
+
+## Repository layout
+
+- `src/` holds the flat Python package. `src/main.py` is the entry point and will wire the station components together.
+- `tests/` holds automated checks. The Phase 1 smoke test runs the documented entry point.
+- `docs/p3/interface-proposal.md` lists the planned component locations, ownership references, dependency boundaries, and contracts for team review.
+- `docs/p1/`, `docs/p2/`, and `spikes/` contain the project baseline and prototype evidence.
+
+The ownership table in the P3 interface proposal records provisional assignments pending confirmation by Patrick Paul and lists P2 references separately. The dependency boundaries follow the P2 architecture. [P3 interface proposal](docs/p3/interface-proposal.md#component-locations-and-provisional-p3-ownership) · [P2 architecture](docs/p2/section-6-architecture.md#63-component-view)
+
+## Integration status
+
+- S-01 simulates stable scale readings and loss of input. Its harness uses `os.openpty()` and `tty` on Linux or macOS. Its reader uses `select.select()` on a terminal file descriptor, while Windows `select()` accepts sockets only. The spike also writes reports to the current directory using the host's default text encoding. [S-01 harness](spikes/S-01-scale-read/run_spike.py) · [S-01 reader](spikes/S-01-scale-read/scale_reader.py) · [Python `select` documentation](https://docs.python.org/3.12/library/select.html#select.select)
+- Simulation can exercise the read and fallback paths with fake input. Physical verification under Q3 still requires the bookstore scale on each target station OS where it will be used. Check device and driver access, the actual message format, stable readings, and manual fallback after disconnect. [S-01 results](spikes/S-01-scale-read/README.md) · [P2 open questions](docs/p2/section-11-open-questions.md)
+- The shipping-record system's interface and station account remain open under Q5. Keep any future local credentials out of Git. `.bookpack.local/` is available for local-only files. [P2 open questions](docs/p2/section-11-open-questions.md)
