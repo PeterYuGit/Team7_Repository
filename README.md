@@ -24,6 +24,35 @@ python -m src.main
 python -m unittest discover -s tests -v
 ```
 
+## Code coverage
+
+Coverage measurement is optional and requires a development-only dependency. With the virtual environment active, run the following commands from the repository root:
+
+```sh
+python -m pip install coverage==7.18.0
+python -m coverage erase
+python -m coverage run -m unittest discover -s tests -v
+python -m coverage combine
+python -m coverage report -m
+```
+
+The `.coveragerc` configuration enables statement coverage, branch coverage, and subprocess measurement for application code under `src/`. Subprocess measurement is necessary because the entry-point smoke test launches BookPack in a separate Python process.
+
+A no-data-collected warning may occur in the parent test process because application code executes in the subprocess. Verify that the combined report contains application coverage data before accepting the results.
+
+The initial scaffold measurement on December 3, 2026, using Coverage.py 7.18.0 on Linux produced:
+
+| Measure | Result |
+| --- | --- |
+| Statement coverage | 100% (7/7) |
+| Branch coverage | 50% (1/2) |
+| Combined coverage | 89% |
+| Tests passed | 1/1 |
+
+These results establish scaffold execution coverage only, not functional correctness or requirements satisfaction. Repeat coverage measurement after component integration.
+
+Generated coverage artifacts are excluded from Git. Coverage.py is not required to run BookPack or execute the standard test suite.
+
 ## Portability and verification
 
 - Prefer platform-independent Python APIs and dependencies that support all three target operating systems. Use `pathlib.Path` to build paths from the repository, application, or user configuration. Use explicit `encoding="utf-8"` for application text files and Python APIs for tasks that would otherwise require OS-specific shell commands.

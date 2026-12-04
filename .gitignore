@@ -3,3 +3,9 @@ __pycache__/
 .venv/
 .env
 /.bookpack.local/
+
+# Coverage artifacts
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
