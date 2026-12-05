@@ -2,7 +2,7 @@ import unittest
 import json
 import tempfile
 from pathlib import Path
-from classification_rules import ClassificationRules
+from src.classification_rules import ClassificationRules
 
 
 class TestClassificationRules(unittest.TestCase):
