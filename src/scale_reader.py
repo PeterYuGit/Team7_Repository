@@ -11,8 +11,15 @@ The reader gives up and raises ScaleUnavailable when:
 
 * the scale sends nothing for SILENCE_TIMEOUT_S (unplugged or switched off;
   QAS-02 requires detection within 1.5 s), or
-* no agreeing pair of stable readings arrives within TOTAL_TIMEOUT_S
-  (QR-01 gives the whole recommendation 3 s).
+* no agreeing pair of stable readings arrives within TOTAL_TIMEOUT_S.
+
+Timing budget. QAS-01 allows the scale read at most 1.05 s (S-01 p95) of the
+3 s recommendation budget in QR-01, and a normal read meets that (T-SR-17).
+TOTAL_TIMEOUT_S = 3.0 s is NOT a QR-01 or QAS-01 target. It is the give-up
+limit for the failure path: a scale that keeps sending but never settles. A
+read that runs past 1.05 s is a slow outlier inside QR-01's 5% allowance; at
+3.0 s the reader stops waiting and the employee types the weight (FR-02).
+The value is a team design choice (ADR-02), not a requirement.
 
 Range checks (0 lb, 70 lb) are NOT done here. They belong to Classification
 Rules (P2 section 6.3, FR-09, CON-01). This component returns what the scale
@@ -48,6 +55,18 @@ NEEDED_STABLE = 2
 # T-SR-02). Each reading is still within 0.02 lb of the true weight, so the
 # average stays inside FR-01's +/-0.05 lb.
 AGREE_LB = 0.04
+# Weights are compared in whole hundredths of a pound, because the scale
+# reports two decimals and float subtraction is inexact: 2.02 - 1.98 gives
+# 0.040000000000000036, which wrongly failed "<= 0.04" (found in PR #23 review).
+_AGREE_HUNDREDTHS = round(AGREE_LB * 100)
+
+
+def _hundredths(lb: float) -> int:
+    return round(lb * 100)
+
+
+def _agree(a_lb: float, b_lb: float) -> bool:
+    return abs(_hundredths(a_lb) - _hundredths(b_lb)) <= _AGREE_HUNDREDTHS
 
 
 # ---------------------------------------------------------------- interface
@@ -150,11 +169,18 @@ class ScaleReader:
                 recent.clear()           # book moved: start a fresh pair
                 continue
 
-            if recent and abs(reading.weight_lb - recent[-1]) > AGREE_LB:
+            if recent and not _agree(reading.weight_lb, recent[-1]):
                 recent.clear()
             recent.append(reading.weight_lb)
             if len(recent) >= NEEDED_STABLE:
-                stats["elapsed_s"] = self._clock() - start
+                elapsed = self._clock() - start
+                stats["elapsed_s"] = elapsed
+                # A driver can return a line later than the timeout it was
+                # given. Never accept a weight that completed after the
+                # deadline (found in PR #23 review, T-SR-24).
+                if elapsed > TOTAL_TIMEOUT_S:
+                    raise ScaleUnavailable(ScaleUnavailable.NO_STABLE,
+                                           f"stable weight arrived after {TOTAL_TIMEOUT_S} s")
                 pair = recent[-NEEDED_STABLE:]
                 return round(sum(pair) / NEEDED_STABLE, 2)
 
@@ -165,26 +191,48 @@ class SerialLineSource:
     """A real USB/serial postal scale, through pyserial.
 
     pyserial is imported only here, so the rest of BookPack and every test run
-    on the standard library alone. Untested: needs the bookstore's scale (Q3).
+    on the standard library alone (see docs/p3/scale-reader.md to install it
+    on a station).
+
+    The constructor never touches the hardware. The port is opened on the first
+    readline(), which runs inside ScaleReader.read_weight(), so a missing
+    pyserial, a wrong port name or an unplugged scale all surface as
+    ScaleUnavailable from read_weight(), exactly where Packing Workflow catches
+    it (found in PR #23 review). After a failure the port is closed and the
+    next read tries to open it again, so plugging the scale back in recovers
+    without restarting BookPack (QAS-02 "no work lost").
+
+    Verified with a fake pyserial (T-SR-27 to T-SR-30); never run against the
+    bookstore's real scale (Q3).
     """
 
     def __init__(self, port: str, baudrate: int = 9600):
+        self.port_name = port
+        self.baudrate = baudrate
+        self._port = None
+        self._serial = None
+
+    def _open(self) -> None:
         try:
             import serial  # type: ignore[import-not-found]
         except ImportError as exc:
             raise ScaleUnavailable(ScaleUnavailable.NOT_CONNECTED,
                                    "pyserial is not installed") from exc
-        try:
-            self._port = serial.Serial(port, baudrate=baudrate, timeout=1.0)
-        except (serial.SerialException, OSError) as exc:
-            raise ScaleUnavailable(ScaleUnavailable.NOT_CONNECTED, str(exc)) from exc
         self._serial = serial
+        try:
+            self._port = serial.Serial(self.port_name, baudrate=self.baudrate, timeout=1.0)
+        except (serial.SerialException, OSError, ValueError) as exc:
+            self._port = None
+            raise ScaleUnavailable(ScaleUnavailable.NOT_CONNECTED, str(exc)) from exc
 
     def readline(self, timeout: float) -> Optional[str]:
+        if self._port is None:
+            self._open()
         try:
             self._port.timeout = max(0.0, timeout)
             raw = self._port.readline()
         except (self._serial.SerialException, OSError) as exc:
+            self.close()
             raise ScaleUnavailable(ScaleUnavailable.CLOSED, str(exc)) from exc
         if not raw:
             return None
@@ -192,7 +240,12 @@ class SerialLineSource:
         return raw.decode("ascii", "replace")
 
     def close(self) -> None:
-        self._port.close()
+        if self._port is not None:
+            try:
+                self._port.close()
+            except Exception:
+                pass
+            self._port = None
 
 
 class SimulatedScale:

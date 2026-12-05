@@ -135,7 +135,7 @@ class TestScaleUnavailable(unittest.TestCase):
         self.assertLessEqual(clock.now - 0.3, 1.5)
 
     def test_T_SR_11_never_settles(self):
-        """T-SR-11 | scale keeps sending unstable lines -> gives up by 3.0 s | QR-01 (3 s budget), ADR-02"""
+        """T-SR-11 | scale keeps sending unstable lines -> gives up by 3.0 s | ADR-02 give-up limit of 3.0 s (team design value, docs/p3/scale-reader.md)"""
         reader, clock = make_reader([(0.1, us(2.0))] * 100)
         with self.assertRaises(ScaleUnavailable) as ctx:
             reader.read_weight()
@@ -143,7 +143,7 @@ class TestScaleUnavailable(unittest.TestCase):
         self.assertLessEqual(clock.now, 3.0 + 0.1)
 
     def test_T_SR_19_quiet_near_deadline(self):
-        """T-SR-19 | unstable for 2.5 s, then quiet -> gives up at 3.0 s, not 3.5 s | QR-01 (3 s budget)"""
+        """T-SR-19 | unstable for 2.5 s, then quiet -> gives up at 3.0 s, not 3.5 s | ADR-02 give-up limit of 3.0 s (team design value)"""
         reader, clock = make_reader([(0.1, us(2.0))] * 25)
         with self.assertRaises(ScaleUnavailable) as ctx:
             reader.read_weight()
@@ -151,7 +151,7 @@ class TestScaleUnavailable(unittest.TestCase):
         self.assertAlmostEqual(clock.now, 3.0, delta=0.01)
 
     def test_T_SR_21_late_driver_still_gives_up(self):
-        """T-SR-21 | serial driver returns each line 0.6 s late, ignoring the timeout -> still gives up by 3.6 s | QR-01 (3 s budget)"""
+        """T-SR-21 | serial driver returns each line 0.6 s late, ignoring the timeout -> still gives up by 3.6 s | ADR-02 give-up limit of 3.0 s (team design value)"""
         clock = FakeClock()
 
         class LateSource:
@@ -203,10 +203,10 @@ class TestSimulatedScale(unittest.TestCase):
     """The simulator is what the demo runs on, so check it end to end (real time, ~1 s)."""
 
     def test_T_SR_17_simulated_scale_end_to_end(self):
-        """T-SR-17 | simulated 2.00 lb book -> 2.00 +/-0.05 within 3 s | FR-01, QR-01"""
+        """T-SR-17 | simulated 2.00 lb book -> 2.00 +/-0.05 within 1.05 s | FR-01; QAS-01 (scale read budget 1.05 s of QR-01's 3 s)"""
         reader = ScaleReader(SimulatedScale(2.00, settle_lines=3, garble_rate=0.0, seed=1))
         self.assertAlmostEqual(reader.read_weight(), 2.00, delta=0.05)
-        self.assertLess(reader.last_stats["elapsed_s"], 3.0)
+        self.assertLessEqual(reader.last_stats["elapsed_s"], 1.05)
 
     def test_T_SR_18_simulated_unplug(self):
         """T-SR-18 | simulated scale unplugged -> ScaleUnavailable within 1.5 s of last line | QAS-02, FR-02"""
@@ -214,6 +214,141 @@ class TestSimulatedScale(unittest.TestCase):
         with self.assertRaises(ScaleUnavailable):
             reader.read_weight()
         self.assertLessEqual(reader.last_stats["elapsed_s"], 0.2 + 1.5)
+
+
+class LateSource:
+    """A driver that ignores the timeout: each line arrives after its own gap."""
+
+    def __init__(self, clock, script):
+        self.clock = clock
+        self.script = list(script)
+
+    def readline(self, timeout):
+        gap, line = self.script.pop(0)
+        self.clock.now += gap
+        return line + "\r\n"
+
+
+class TestReviewRegressions(unittest.TestCase):
+    """Defects Patrick found reviewing PR #23 (commit dc8d9b9)."""
+
+    def test_T_SR_24_stable_pair_completed_late_is_rejected(self):
+        """T-SR-24 | stable 2.00 at 0.1 s, stable 2.00 at 3.1 s -> ScaleUnavailable, not 2.00 | ADR-02 give-up limit of 3.0 s; PR #23 review defect 1"""
+        clock = FakeClock()
+        reader = ScaleReader(LateSource(clock, [(0.1, st(2.00)), (3.0, st(2.00))]), clock=clock)
+        with self.assertRaises(ScaleUnavailable) as ctx:
+            reader.read_weight()
+        self.assertEqual(ctx.exception.reason, ScaleUnavailable.NO_STABLE)
+
+    def test_T_SR_25_stable_pair_completed_on_deadline_is_accepted(self):
+        """T-SR-25 | stable 2.00 at 1.0 s and at exactly 3.0 s -> 2.00 accepted (limit is inclusive) | ADR-02 give-up limit of 3.0 s"""
+        clock = FakeClock()
+        reader = ScaleReader(LateSource(clock, [(1.0, st(2.00)), (2.0, st(2.00))]), clock=clock)
+        self.assertEqual(reader.read_weight(), 2.00)
+
+    def test_T_SR_26_readings_exactly_0_04_apart_agree(self):
+        """T-SR-26 | 1.98 then 2.02 (0.04 apart) -> accepted as the first pair, 2.00 +/-0.05 | AGREE_LB; FR-01 = 0.04 from S-01 noise of +/-0.02; PR #23 review defect 2"""
+        reader, _ = make_reader([(0.1, st(1.98)), (0.1, st(2.02)),
+                                 (0.1, st(5.00)), (0.1, st(5.00))])
+        self.assertAlmostEqual(reader.read_weight(), 2.00, delta=0.05)   # FR-01 tolerance
+        self.assertEqual(reader.last_stats["lines"], 2)
+
+    def test_T_SR_27_readings_0_05_apart_do_not_agree(self):
+        """T-SR-27 | 1.97 then 2.02 (0.05 apart) -> not a pair; result comes from the next agreeing pair | AGREE_LB = 0.04 from S-01 noise of +/-0.02"""
+        reader, _ = make_reader([(0.1, st(1.97)), (0.1, st(2.02)), (0.1, st(2.02))])
+        self.assertEqual(reader.read_weight(), 2.02)
+        self.assertEqual(reader.last_stats["lines"], 3)
+
+    def test_T_SR_28_other_pairs_at_0_04_agree(self):
+        """T-SR-28 | pairs exactly 0.04 apart at several weights all agree (float rounding cannot break any) | AGREE_LB = 0.04; PR #23 review defect 2"""
+        for low in (0.46, 0.96, 1.01, 2.98, 4.98, 5.01, 69.96):
+            with self.subTest(low=low):
+                reader, _ = make_reader([(0.1, st(low)), (0.1, st(low + 0.04))])
+                self.assertAlmostEqual(reader.read_weight(), low + 0.02, delta=0.05)   # FR-01 tolerance
+                self.assertEqual(reader.last_stats["lines"], 2)
+
+
+class FakeSerialException(Exception):
+    pass
+
+
+class FakePort:
+    """Stands in for pyserial's Serial. Plays scripted reads: bytes, or an exception."""
+
+    script = []
+    opened = 0
+    fail_open = False
+
+    def __init__(self, port, baudrate=9600, timeout=None):
+        if FakePort.fail_open:
+            raise FakeSerialException(f"could not open port {port}")
+        FakePort.opened += 1
+        self.timeout = timeout
+
+    def readline(self):
+        item = FakePort.script.pop(0) if FakePort.script else b""
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    def close(self):
+        pass
+
+
+def fake_pyserial():
+    import types
+    mod = types.ModuleType("serial")
+    mod.Serial = FakePort
+    mod.SerialException = FakeSerialException
+    return mod
+
+
+class TestSerialLineSource(unittest.TestCase):
+    """The real-scale adapter, run against a fake pyserial. Not hardware evidence (Q3)."""
+
+    def setUp(self):
+        from unittest import mock
+        FakePort.script, FakePort.opened, FakePort.fail_open = [], 0, False
+        patcher = mock.patch.dict("sys.modules", {"serial": fake_pyserial()})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_T_SR_29_bad_port_reported_by_read_weight(self):
+        """T-SR-29 | wrong port name -> constructing is fine; read_weight raises ScaleUnavailable(not_connected) | FR-02; PR #23 review (errors inside the documented boundary)"""
+        from src.scale_reader import SerialLineSource
+        FakePort.fail_open = True
+        source = SerialLineSource("COM99")          # must not raise
+        with self.assertRaises(ScaleUnavailable) as ctx:
+            ScaleReader(source).read_weight()
+        self.assertEqual(ctx.exception.reason, ScaleUnavailable.NOT_CONNECTED)
+
+    def test_T_SR_30_reads_weight_through_serial(self):
+        """T-SR-30 | port sends two stable 2.00 lb lines -> 2.00 | FR-01"""
+        from src.scale_reader import SerialLineSource
+        FakePort.script = [b"US,GS,+0002.40lb\r\n", b"ST,GS,+0002.00lb\r\n", b"ST,GS,+0002.00lb\r\n"]
+        self.assertEqual(ScaleReader(SerialLineSource("COM3")).read_weight(), 2.00)
+
+    def test_T_SR_31_cable_pulled_then_replugged(self):
+        """T-SR-31 | port error mid-read -> ScaleUnavailable(closed); next read reopens and succeeds | FR-02; QAS-02 (no work lost)"""
+        from src.scale_reader import SerialLineSource
+        source = SerialLineSource("COM3")
+        FakePort.script = [b"US,GS,+0002.40lb\r\n", FakeSerialException("device disconnected")]
+        with self.assertRaises(ScaleUnavailable) as ctx:
+            ScaleReader(source).read_weight()
+        self.assertEqual(ctx.exception.reason, ScaleUnavailable.CLOSED)
+        FakePort.script = [b"ST,GS,+0002.00lb\r\n", b"ST,GS,+0002.00lb\r\n"]
+        self.assertEqual(ScaleReader(source).read_weight(), 2.00)
+        self.assertEqual(FakePort.opened, 2)
+
+    def test_T_SR_32_pyserial_missing(self):
+        """T-SR-32 | pyserial not installed -> read_weight raises ScaleUnavailable(not_connected), never ImportError | FR-02; docs/p3/scale-reader.md install note"""
+        from unittest import mock
+        from src.scale_reader import SerialLineSource
+        with mock.patch.dict("sys.modules", {"serial": None}):
+            source = SerialLineSource("COM3")
+            with self.assertRaises(ScaleUnavailable) as ctx:
+                ScaleReader(source).read_weight()
+        self.assertEqual(ctx.exception.reason, ScaleUnavailable.NOT_CONNECTED)
 
 
 class TestDemoCommand(unittest.TestCase):
