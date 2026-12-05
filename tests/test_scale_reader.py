@@ -1,0 +1,245 @@
+"""Unit tests for the Scale Reader (owner: Nicholas Suther).
+
+Every test states its oracle and where that oracle comes from (P3 section 4.3).
+No hardware and no real waiting: a scripted line source and a fake clock let
+the timing tests run instantly and give the same result on every run.
+"""
+
+import unittest
+
+from src.scale_reader import ScaleReader, ScaleUnavailable, SimulatedScale, parse_line
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+
+class ScriptedSource:
+    """Plays back (gap_seconds, line) pairs against a FakeClock.
+
+    A line of None means "the port closed" at that point. When the script runs
+    out, the scale is silent forever.
+    """
+
+    def __init__(self, clock, script):
+        self.clock = clock
+        self.script = list(script)
+        self._waited = 0.0  # time already spent waiting for the next line
+
+    def readline(self, timeout):
+        if not self.script:
+            self.clock.now += timeout
+            return None
+        gap, line = self.script[0]
+        remaining = gap - self._waited
+        if remaining > timeout:
+            self.clock.now += timeout
+            self._waited += timeout
+            return None
+        self.clock.now += remaining
+        self._waited = 0.0
+        self.script.pop(0)
+        if line is None:
+            raise ScaleUnavailable(ScaleUnavailable.CLOSED, "port closed")
+        return line + "\r\n"
+
+
+def st(lb):
+    return f"ST,GS,{lb:+08.2f}lb"
+
+
+def us(lb):
+    return f"US,GS,{lb:+08.2f}lb"
+
+
+def make_reader(script):
+    clock = FakeClock()
+    return ScaleReader(ScriptedSource(clock, script), clock=clock), clock
+
+
+class TestStableWeight(unittest.TestCase):
+
+    def test_T_SR_01_known_2lb_weight(self):
+        """T-SR-01 | 2.00 lb stable readings -> 2.00 lb +/-0.05 | FR-01 acceptance criterion"""
+        reader, _ = make_reader([(0.1, st(2.00)), (0.1, st(2.00))])
+        self.assertAlmostEqual(reader.read_weight(), 2.00, delta=0.05)
+
+    def test_T_SR_02_noise_within_tolerance(self):
+        """T-SR-02 | 2.00 lb with +/-0.02 noise -> within 2.00 +/-0.05 | FR-01; noise level from S-01"""
+        reader, _ = make_reader([(0.1, st(2.02)), (0.1, st(1.99))])
+        self.assertAlmostEqual(reader.read_weight(), 2.00, delta=0.05)
+
+    def test_T_SR_03_waits_for_stable(self):
+        """T-SR-03 | unstable lines are never returned; result is the stable weight | ADR-02 (accept only a stable reading)"""
+        reader, _ = make_reader([(0.1, us(3.40)), (0.1, us(2.60)), (0.1, us(2.10)),
+                                 (0.1, st(2.00)), (0.1, st(2.00))])
+        self.assertEqual(reader.read_weight(), 2.00)
+        self.assertEqual(reader.last_stats["unstable"], 3)
+
+    def test_T_SR_04_unstable_between_stables_restarts_pair(self):
+        """T-SR-04 | ST 2.00, US, ST 2.00 -> not accepted yet; the book moved, so a fresh pair is needed (4 lines read) | ADR-02 (accept only a settled weight)"""
+        reader, _ = make_reader([(0.1, st(2.00)), (0.1, us(2.50)),
+                                 (0.1, st(2.00)), (0.1, st(2.00))])
+        self.assertEqual(reader.read_weight(), 2.00)
+        self.assertEqual(reader.last_stats["lines"], 4)
+
+    def test_T_SR_05_disagreeing_stables_not_accepted(self):
+        """T-SR-05 | stable 1.70 then 2.00, 2.01 -> 1.70 is discarded, result 2.00 +/-0.05 (not 1.85) | ADR-02 (only a settled weight is accepted), FR-01"""
+        reader, _ = make_reader([(0.1, st(1.70)), (0.1, st(2.00)), (0.1, st(2.01))])
+        self.assertAlmostEqual(reader.read_weight(), 2.00, delta=0.05)
+        self.assertEqual(reader.last_stats["lines"], 3)
+
+    def test_T_SR_06_garbled_lines_ignored(self):
+        """T-SR-06 | garbled lines are skipped, weight still read | P2 6.4 (Zone 0: every scale line validated), ADR-02"""
+        reader, _ = make_reader([(0.1, "ST,G#?+0002.00lb"), (0.1, st(2.00)),
+                                 (0.1, "\x00\x00garbage"), (0.1, st(2.00))])
+        self.assertEqual(reader.read_weight(), 2.00)
+        self.assertEqual(reader.last_stats["rejected"], 2)
+
+    def test_T_SR_07_over_70lb_passed_on_unchanged(self):
+        """T-SR-07 | 71.00 lb is returned as 71.00, not clamped or dropped | P2 6.3 (range check belongs to Classification Rules, FR-09/CON-01)"""
+        reader, _ = make_reader([(0.1, st(71.00)), (0.1, st(71.00))])
+        self.assertEqual(reader.read_weight(), 71.00)
+
+    def test_T_SR_20_negative_weight_passed_on(self):
+        """T-SR-20 | scale sends -1.00 lb (bad tare) -> returned as -1.00 so it can be rejected | FR-09 (reject <= 0 lb), P2 6.3"""
+        reader, _ = make_reader([(0.1, st(-1.00)), (0.1, st(-1.00))])
+        self.assertEqual(reader.read_weight(), -1.00)
+
+    def test_T_SR_08_flag_boundary_weight(self):
+        """T-SR-08 | 5.00 lb book -> 5.00 +/-0.05 (inside the FR-08 tolerance band) | FR-01, FR-08 (CH-01)"""
+        reader, _ = make_reader([(0.1, st(5.02)), (0.1, st(5.01))])
+        self.assertAlmostEqual(reader.read_weight(), 5.00, delta=0.05)
+
+
+class TestScaleUnavailable(unittest.TestCase):
+
+    def test_T_SR_09_silent_from_start(self):
+        """T-SR-09 | scale sends nothing -> ScaleUnavailable within 1.5 s | QAS-02, FR-02"""
+        reader, clock = make_reader([])
+        with self.assertRaises(ScaleUnavailable) as ctx:
+            reader.read_weight()
+        self.assertEqual(ctx.exception.reason, ScaleUnavailable.SILENT)
+        self.assertLessEqual(clock.now, 1.5)
+
+    def test_T_SR_10_unplugged_while_settling(self):
+        """T-SR-10 | scale stops mid-settle -> ScaleUnavailable within 1.5 s of the last line | QAS-02, FR-02"""
+        reader, clock = make_reader([(0.1, us(2.5)), (0.1, us(2.2)), (0.1, us(2.1))])
+        with self.assertRaises(ScaleUnavailable) as ctx:
+            reader.read_weight()
+        self.assertEqual(ctx.exception.reason, ScaleUnavailable.SILENT)
+        self.assertLessEqual(clock.now - 0.3, 1.5)
+
+    def test_T_SR_11_never_settles(self):
+        """T-SR-11 | scale keeps sending unstable lines -> gives up by 3.0 s | QR-01 (3 s budget), ADR-02"""
+        reader, clock = make_reader([(0.1, us(2.0))] * 100)
+        with self.assertRaises(ScaleUnavailable) as ctx:
+            reader.read_weight()
+        self.assertEqual(ctx.exception.reason, ScaleUnavailable.NO_STABLE)
+        self.assertLessEqual(clock.now, 3.0 + 0.1)
+
+    def test_T_SR_19_quiet_near_deadline(self):
+        """T-SR-19 | unstable for 2.5 s, then quiet -> gives up at 3.0 s, not 3.5 s | QR-01 (3 s budget)"""
+        reader, clock = make_reader([(0.1, us(2.0))] * 25)
+        with self.assertRaises(ScaleUnavailable) as ctx:
+            reader.read_weight()
+        self.assertEqual(ctx.exception.reason, ScaleUnavailable.NO_STABLE)
+        self.assertAlmostEqual(clock.now, 3.0, delta=0.01)
+
+    def test_T_SR_21_late_driver_still_gives_up(self):
+        """T-SR-21 | serial driver returns each line 0.6 s late, ignoring the timeout -> still gives up by 3.6 s | QR-01 (3 s budget)"""
+        clock = FakeClock()
+
+        class LateSource:
+            def readline(self, timeout):
+                clock.now += 0.6          # ignores the timeout it was given
+                return us(2.0) + "\r\n"
+
+        reader = ScaleReader(LateSource(), clock=clock)
+        with self.assertRaises(ScaleUnavailable) as ctx:
+            reader.read_weight()
+        self.assertEqual(ctx.exception.reason, ScaleUnavailable.NO_STABLE)
+        self.assertLessEqual(clock.now, 3.0 + 0.6)
+
+    def test_T_SR_12_port_closed(self):
+        """T-SR-12 | port closes (cable pulled) -> ScaleUnavailable, not a crash | FR-02, QAS-02"""
+        reader, _ = make_reader([(0.1, us(2.0)), (0.1, None)])
+        with self.assertRaises(ScaleUnavailable) as ctx:
+            reader.read_weight()
+        self.assertEqual(ctx.exception.reason, ScaleUnavailable.CLOSED)
+
+    def test_T_SR_13_gap_under_limit_is_not_disconnect(self):
+        """T-SR-13 | 0.9 s gap between lines -> still reads the weight | ADR-02 (about 1 s before a disconnect is noticed)"""
+        reader, _ = make_reader([(0.1, st(2.00)), (0.9, st(2.00))])
+        self.assertEqual(reader.read_weight(), 2.00)
+
+    def test_T_SR_14_gap_over_limit_is_disconnect(self):
+        """T-SR-14 | 1.2 s gap between lines -> ScaleUnavailable | QAS-02 (detect within 1.5 s), ADR-02"""
+        reader, _ = make_reader([(0.1, st(2.00)), (1.2, st(2.00))])
+        with self.assertRaises(ScaleUnavailable) as ctx:
+            reader.read_weight()
+        self.assertEqual(ctx.exception.reason, ScaleUnavailable.SILENT)
+
+
+class TestLineParser(unittest.TestCase):
+
+    def test_T_SR_15_reads_pounds(self):
+        """T-SR-15 | 'ST,GS,+0002.00lb' -> stable, 2.00 lb | S-01 line format, ADR-02"""
+        r = parse_line("ST,GS,+0002.00lb\r\n")
+        self.assertTrue(r.stable)
+        self.assertEqual(r.weight_lb, 2.00)
+
+    def test_T_SR_16_rejects_other_units(self):
+        """T-SR-16 | a reading in kg or oz is rejected, never read as pounds | CON-02 (weight stored in pounds)"""
+        self.assertIsNone(parse_line("ST,GS,+0002.00kg"))
+        self.assertIsNone(parse_line("ST,GS,+0032.00oz"))
+
+
+class TestSimulatedScale(unittest.TestCase):
+    """The simulator is what the demo runs on, so check it end to end (real time, ~1 s)."""
+
+    def test_T_SR_17_simulated_scale_end_to_end(self):
+        """T-SR-17 | simulated 2.00 lb book -> 2.00 +/-0.05 within 3 s | FR-01, QR-01"""
+        reader = ScaleReader(SimulatedScale(2.00, settle_lines=3, garble_rate=0.0, seed=1))
+        self.assertAlmostEqual(reader.read_weight(), 2.00, delta=0.05)
+        self.assertLess(reader.last_stats["elapsed_s"], 3.0)
+
+    def test_T_SR_18_simulated_unplug(self):
+        """T-SR-18 | simulated scale unplugged -> ScaleUnavailable within 1.5 s of last line | QAS-02, FR-02"""
+        reader = ScaleReader(SimulatedScale(2.00, settle_lines=8, unplug_after=2, seed=1))
+        with self.assertRaises(ScaleUnavailable):
+            reader.read_weight()
+        self.assertLessEqual(reader.last_stats["elapsed_s"], 0.2 + 1.5)
+
+
+class TestDemoCommand(unittest.TestCase):
+    """The command we run at the demo: python -m src.scale_reader ..."""
+
+    def run_cli(self, args):
+        import contextlib
+        import io
+        from src.scale_reader import main
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main(args)
+        return code, out.getvalue()
+
+    def test_T_SR_22_demo_unplug_says_manual_entry(self):
+        """T-SR-22 | --unplug -> exit code 1 and tells the user to switch to manual entry | FR-02, UC-01 alt. flow 3a"""
+        code, out = self.run_cli(["--simulate", "2.0", "--unplug"])
+        self.assertEqual(code, 1)
+        self.assertIn("manual entry", out)
+
+    def test_T_SR_23_missing_port_is_not_a_crash(self):
+        """T-SR-23 | a serial port that does not exist -> ScaleUnavailable, exit code 1, no traceback | FR-02, QAS-02"""
+        code, out = self.run_cli(["--port", "BOOKPACK_NO_SUCH_PORT"])
+        self.assertEqual(code, 1)
+        self.assertIn("not_connected", out)
+
+
+if __name__ == "__main__":
+    unittest.main()
