@@ -23,8 +23,9 @@ except ScaleUnavailable as e:
 - Constructing a source never touches the hardware and never raises. Every
   failure (pyserial missing, wrong port, scale unplugged, no stable weight)
   is raised as `ScaleUnavailable` from `read_weight()`, inside the `try`
-  above. After a failure the next `read_weight()` reopens the port, so
-  plugging the scale back in recovers without restarting BookPack.
+  above. After a port error or a silent scale, the next `read_weight()`
+  reopens the port, so plugging the scale back in recovers without
+  restarting BookPack (T-SR-31, T-SR-33).
 - Does **not** reject 0 lb, negative or over-70 lb weights. It passes them on
   unchanged, and Classification Rules rejects them (FR-09, CON-01), as P2 6.3
   assigns.
@@ -76,23 +77,27 @@ entry. It does not crash (T-SR-29, T-SR-32).
 ```sh
 python -m src.scale_reader --simulate 2.0            # normal read
 python -m src.scale_reader --simulate 2.0 --unplug   # scale pulled -> manual entry
-python -m unittest discover -s tests -v              # includes T-SR-01 to T-SR-32
-python tools/mutate_scale.py                         # mutation check, 23 planted bugs
+python -m unittest discover -s tests -v              # includes T-SR-01 to T-SR-33
+python tools/mutate_scale.py                         # mutation check, 24 planted bugs
 ```
 
 Each test's docstring gives its expected result and the FR, QAS, ADR or design
-value the expected result comes from. The timing tests use a fake clock and
+value the expected result comes from. Every expected result is checked by an
+assertion: tests that expect a weight use `read_ok()`, and tests that expect
+"scale unavailable" use `expect_unavailable()`, so any other outcome, a crash
+included, is reported as a failed assertion rather than a test error. The timing tests use a fake clock and
 the serial tests use a fake pyserial, so no hardware is needed and every run
 gives the same result.
 
-## Measured on 2026-12-05 (Linux, Python 3.13)
+## Measured on 2026-12-08 (Linux, Python 3.13)
 
 | Measure | Result |
 |---|---|
-| Scale Reader tests | 32 written, 32 passing (33 in the suite with the entry-point test) |
+| Scale Reader tests | 33 written, 33 passing (34 in the suite with the entry-point test) |
 | Coverage of `ScaleReader` class | 100% statements and branches |
-| Coverage of whole file | 93% (untested: a few demo-printout and simulator lines) |
-| Mutation check | 23 mutants: 22 killed, 1 survived, 0 invalid, 0 broken, 0 skipped (96%) |
+| Coverage of whole file | 94% (untested: a few demo-printout and simulator lines) |
+| Mutation check | 24 mutants: 23 killed, 1 survived, 0 invalid, 0 broken, 0 timeout, 0 skipped. Score 23/24 (96%) |
+| Kills by a failed assertion | 23 of the 23 kills (stricter count 23/24, 96%); no kill relies only on a test crashing |
 
 The surviving mutant returns the first stable reading instead of the average
 of two. No valid test can catch it, because no requirement says to average:
@@ -108,6 +113,8 @@ FR-01 only requires ±0.05 lb, and both versions meet that.
 | Patrick Paul, PR #23 review | 1.98 and 2.02 lb were rejected because `2.02 - 1.98` is `0.040000000000000036` in floating point | Readings compared in whole hundredths | T-SR-26 to T-SR-28 |
 | Patrick Paul, PR #23 review | A wrong port or missing pyserial raised from the constructor, outside the documented `try` | Port opened inside `read_weight()`; reopens after failure | T-SR-29 to T-SR-32 |
 | Patrick Paul, PR #23 review | Mutation script counted crashes as kills and replaced the first text match, which could be a comment | States separated, each mutant text must appear exactly once | `tools/mutate_scale.py` |
+| Patrick Paul, PR #23 re-review at 30f3556 | A scale that went silent (no error) kept its dead handle, so after unplugging and replugging it never recovered without restarting BookPack | Reader closes the source on silence; the next read opens a fresh handle | T-SR-33 (fails on 30f3556, passes now) |
+| Patrick Paul, report review | 6 of 23 mutation kills came only from a test crashing, not from a failed assertion | Expected outcomes made explicit with `read_ok()` and `expect_unavailable()`; the script now reports both counts | `tools/mutate_scale.py`, all T-SR tests |
 
 ## Known limits
 
