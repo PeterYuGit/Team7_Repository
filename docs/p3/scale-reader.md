@@ -43,6 +43,21 @@ and UC-01 weighs the book before the dimensions are entered, so in normal use
 the scale read finishes before the QAS-01 clock starts. The 1.05 s budget is
 kept anyway, as P2 set it.
 
+Two limits on these timing claims:
+
+- **The 3.0 s and 1.0 s limits assume the transport honours the timeout it is
+  given.** The reader passes each `readline()` the time it has left, but it
+  cannot interrupt a driver that returns late. If a serial driver blocks past
+  its timeout, the reader notices only when the driver returns: it still gives
+  up, and never accepts a weight completed after 3.0 s (T-SR-24), but it can
+  give up late by up to one overrun. T-SR-21 shows a driver 0.6 s late on
+  every line ending at 3.6 s, not 3.0 s. pyserial's timeout behaviour has been
+  exercised only through a fake; the real driver is unverified (Q3).
+- **QR-01 and QAS-01 compliance is unverified.** Every timing result above
+  comes from the simulator or a fake clock. Neither the 1.05 s scale-read
+  budget nor QR-01's 3 s at 95% has been measured with the bookstore's scale
+  on the station computer (IT-13, Q3).
+
 ## Other settings
 
 | Setting | Value | Source |
