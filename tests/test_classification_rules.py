@@ -43,7 +43,12 @@ class TestClassificationRules(unittest.TestCase):
 
     # Test invalid thickness
     def test_invalid_thickness(self):
-        for thickness in [0, -1, float("nan"), float("inf")]:
+        cases = [
+            0, -1, "1.0", None, True, False,
+            float("nan"), float("inf"), float("-inf")
+        ]
+
+        for thickness in cases:
             with self.subTest(thickness=thickness):
                 with self.assertRaises(ValueError):
                     self.rules.classify(1.0, thickness)
@@ -104,7 +109,8 @@ class TestClassificationRules(unittest.TestCase):
         cases = [
             0, -1, 70.01, 71,
             "2.0", None, True, False,
-            float("nan"), float("inf"), float("-inf")
+            float("nan"), float("inf"), float("-inf"),
+            10**400
         ]
 
         for weight in cases:
@@ -237,7 +243,11 @@ class TestClassificationRules(unittest.TestCase):
             ("inspectionWeightLimit", -1.0),
             ("inspectionWeightLimit", 0),
             ("inspectionWeightLimit", 71.0),
-            ("scaleTolerance", -0.05)
+            ("scaleTolerance", -0.05),
+            ("smallWeightLimit", 10**400),
+            ("mediumWeightLimit", 10**400),
+            ("inspectionWeightLimit", 10**400),
+            ("scaleTolerance", 10**400)
         ]
 
         for key, value in cases:
