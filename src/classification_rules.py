@@ -38,7 +38,8 @@ class ClassificationRules:
             value = self.rules[key]
 
             if (type(value) not in (int, float)
-                    or not math.isfinite(value)):
+                    or (isinstance(value, float)
+                        and not math.isfinite(value))):
                 raise ValueError(f"{key} must be a finite number")
 
         weight_keys = [
@@ -73,8 +74,8 @@ class ClassificationRules:
     def validate_weight(self, weight):
         return (
             type(weight) in (int, float)
-            and math.isfinite(weight)
             and 0 < weight <= self.MAX_WEIGHT
+            and math.isfinite(weight)
         )
 
     # FR-04: determine size class
@@ -82,7 +83,10 @@ class ClassificationRules:
         if not self.validate_weight(weight):
             raise ValueError("Invalid book weight")
 
-        if not math.isfinite(thickness) or thickness <= 0:
+        if (type(thickness) not in (int, float)
+                or thickness <= 0
+                or (isinstance(thickness, float)
+                    and not math.isfinite(thickness))):
             raise ValueError("Invalid book thickness")
 
         if (weight <= self.rules["smallWeightLimit"]
