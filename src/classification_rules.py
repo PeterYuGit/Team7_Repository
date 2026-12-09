@@ -71,7 +71,11 @@ class ClassificationRules:
 
     # FR-09, CON-01: validate weight
     def validate_weight(self, weight):
-        return math.isfinite(weight) and 0 < weight <= self.MAX_WEIGHT
+        return (
+            type(weight) in (int, float)
+            and math.isfinite(weight)
+            and 0 < weight <= self.MAX_WEIGHT
+        )
 
     # FR-04: determine size class
     def classify(self, weight, thickness):
