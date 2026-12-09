@@ -15,13 +15,22 @@ class TestClassificationRules(unittest.TestCase):
     def test_classification(self):
         cases = [
             (0.9, 0.9, "Small"),
+            (0.99, 0.9, "Small"),
             (1.0, 0.9, "Small"),
+            (1.01, 0.9, "Medium"),
             (1.1, 0.9, "Medium"),
+
+            (0.9, 0.99, "Small"),
             (0.9, 1.0, "Small"),
+            (0.9, 1.01, "Medium"),
             (0.9, 1.1, "Medium"),
+
             (1.0, 1.0, "Small"),
+
             (2.9, 1.0, "Medium"),
+            (2.99, 1.0, "Medium"),
             (3.0, 1.0, "Medium"),
+            (3.01, 1.0, "Large"),
             (3.1, 1.0, "Large")
         ]
 
@@ -92,7 +101,13 @@ class TestClassificationRules(unittest.TestCase):
 
     # FR-09, CON-01: invalid weights
     def test_invalid_weights(self):
-        for weight in [0, -1, 70.01, 71]:
+        cases = [
+            0, -1, 70.01, 71,
+            "2.0", None, True, False,
+            float("nan"), float("inf"), float("-inf")
+        ]
+
+        for weight in cases:
             with self.subTest(weight=weight):
                 self.assertFalse(
                     self.rules.validate_weight(weight)
