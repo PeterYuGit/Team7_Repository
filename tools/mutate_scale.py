@@ -13,6 +13,11 @@ the full unittest suite. Every mutant ends in exactly one state:
   SKIPPED   the original text is missing or appears more than once, so the
             mutant was not applied (the source changed; update this list).
 
+A kill is also labelled by HOW the suite noticed it: "assertion failed" (a
+test's expected result was wrong) or "only by test error" (no assertion
+failed; a test raised an unexpected exception). Both count as kills under the
+usual convention, and a second, stricter score counts assertion kills only.
+
 Score = KILLED / (KILLED + SURVIVED). INVALID, BROKEN, TIMEOUT and SKIPPED are
 reported separately and never counted as kills. The script exits with code 1
 if any mutant is SKIPPED, BROKEN or TIMEOUT, so a stale or failed run cannot
@@ -59,27 +64,38 @@ MUTANTS = [
     ("        if self._port is None:\n            self._open()\n", "", "serial port never opened"),
     ("            self.close()\n            raise ScaleUnavailable(ScaleUnavailable.CLOSED",
      "            raise ScaleUnavailable(ScaleUnavailable.CLOSED", "dead port kept, no reconnect"),
+    ("                self._drop_connection()\n", "", "silent scale keeps its dead handle"),
     ("except (serial.SerialException, OSError, ValueError) as exc:",
      "except (OSError, ValueError) as exc:", "port-open error escapes as a crash"),
 ]
 
 _RAN_RE = re.compile(r"^Ran (\d+) tests? in ", re.MULTILINE)
+_FAIL_RE = re.compile(r"^FAILED \(.*?failures=(\d+)", re.MULTILINE)
+_ERR_RE = re.compile(r"^FAILED \(.*?errors=(\d+)", re.MULTILINE)
 
 
-def run_suite() -> tuple[str, int | None]:
-    """Return (outcome, tests_ran). outcome is 'pass', 'fail' or 'timeout'."""
+def run_suite() -> tuple[str, int | None, int, int]:
+    """Return (outcome, tests_ran, failures, errors).
+
+    outcome is 'pass', 'fail' or 'timeout'. failures counts tests whose
+    assertion failed; errors counts tests that raised an unexpected exception.
+    """
     try:
         r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests"],
                            cwd=ROOT, capture_output=True, text=True, timeout=TIMEOUT_S)
     except subprocess.TimeoutExpired:
-        return "timeout", None
+        return "timeout", None, 0, 0
     m = _RAN_RE.search(r.stderr)
     ran = int(m.group(1)) if m else None
-    return ("pass" if r.returncode == 0 else "fail"), ran
+    f = _FAIL_RE.search(r.stderr)
+    e = _ERR_RE.search(r.stderr)
+    failures = int(f.group(1)) if f else 0
+    errors = int(e.group(1)) if e else 0
+    return ("pass" if r.returncode == 0 else "fail"), ran, failures, errors
 
 
 def main() -> int:
-    outcome, baseline = run_suite()
+    outcome, baseline, _, _ = run_suite()
     if outcome != "pass" or not baseline:
         print("The suite does not pass on the unmutated code; fix that first.")
         return 2
@@ -87,6 +103,7 @@ def main() -> int:
 
     original = TARGET.read_text(encoding="utf-8")
     counts = {k: 0 for k in ("KILLED", "SURVIVED", "INVALID", "BROKEN", "TIMEOUT", "SKIPPED")}
+    by_assertion = 0
     try:
         for old, new, why in MUTANTS:
             if original.count(old) != 1:
@@ -100,7 +117,7 @@ def main() -> int:
                 else:
                     TARGET.write_text(mutated, encoding="utf-8")
                     try:
-                        outcome, ran = run_suite()
+                        outcome, ran, failures, errors = run_suite()
                     finally:
                         TARGET.write_text(original, encoding="utf-8")
                     if outcome == "timeout":
@@ -110,7 +127,14 @@ def main() -> int:
                     else:
                         state = "SURVIVED" if outcome == "pass" else "KILLED"
             counts[state] += 1
-            print(f"{state:<9} {why}")
+            how = ""
+            if state == "KILLED":
+                if failures:
+                    by_assertion += 1
+                    how = "  (assertion failed)"
+                else:
+                    how = f"  (only by {errors} test error(s), no assertion failed)"
+            print(f"{state:<9} {why}{how}")
     finally:
         TARGET.write_text(original, encoding="utf-8")
 
@@ -119,6 +143,8 @@ def main() -> int:
     if scored:
         print(f"Mutation score: {counts['KILLED']}/{scored} = {100 * counts['KILLED'] / scored:.0f}%"
               " (killed / (killed + survived))")
+        print(f"Killed by a failed assertion: {by_assertion}/{scored} = {100 * by_assertion / scored:.0f}%"
+              " (the stricter count: a kill where a test only crashed is excluded)")
     bad = counts["SKIPPED"] + counts["BROKEN"] + counts["TIMEOUT"]
     if bad:
         print(f"WARNING: {bad} mutant(s) skipped, broken or timed out; the score above is incomplete.")

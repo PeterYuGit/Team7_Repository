@@ -133,6 +133,12 @@ class ScaleReader:
         self._clock = clock
         self.last_stats: dict = {}
 
+    def _drop_connection(self) -> None:
+        """Close the source if it holds a connection; the next read reopens it."""
+        close = getattr(self._source, "close", None)
+        if callable(close):
+            close()
+
     def read_weight(self) -> float:
         stats = {"lines": 0, "rejected": 0, "unstable": 0, "elapsed_s": 0.0}
         self.last_stats = stats
@@ -156,6 +162,10 @@ class ScaleReader:
                     # Ran out of total time, not out of patience with silence.
                     raise ScaleUnavailable(ScaleUnavailable.NO_STABLE,
                                            f"no stable weight in {TOTAL_TIMEOUT_S} s")
+                # A silent scale may have been unplugged: its old handle can
+                # stay open but never deliver data again. Drop it so the next
+                # read opens a fresh one (found in PR #23 review, T-SR-33).
+                self._drop_connection()
                 raise ScaleUnavailable(ScaleUnavailable.SILENT,
                                        f"no data for {SILENCE_TIMEOUT_S} s")
 
@@ -198,11 +208,13 @@ class SerialLineSource:
     readline(), which runs inside ScaleReader.read_weight(), so a missing
     pyserial, a wrong port name or an unplugged scale all surface as
     ScaleUnavailable from read_weight(), exactly where Packing Workflow catches
-    it (found in PR #23 review). After a failure the port is closed and the
-    next read tries to open it again, so plugging the scale back in recovers
-    without restarting BookPack (QAS-02 "no work lost").
+    it (found in PR #23 review). After a port error, or after the scale goes
+    silent, the port is closed and the next read opens it again, so plugging
+    the scale back in recovers without restarting BookPack (QAS-02 "no work
+    lost"). Silence matters too: an unplugged USB scale can leave its old
+    handle open but dead, returning no data and raising no error (T-SR-33).
 
-    Verified with a fake pyserial (T-SR-27 to T-SR-30); never run against the
+    Verified with a fake pyserial (T-SR-29 to T-SR-33); never run against the
     bookstore's real scale (Q3).
     """
 

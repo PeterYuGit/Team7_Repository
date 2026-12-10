@@ -1,3 +1,4 @@
+
 import json
 import math
 from pathlib import Path
@@ -15,16 +16,77 @@ class ClassificationRules:
         with open(rules_file, "r") as file:
             self.rules = json.load(file)
 
+        self._validate_configuration()
+
+    # ADR-03: validate configuration at startup
+    def _validate_configuration(self):
+        required_keys = [
+            "smallWeightLimit",
+            "smallThicknessLimit",
+            "mediumWeightLimit",
+            "inspectionWeightLimit",
+            "scaleTolerance"
+        ]
+
+        if not isinstance(self.rules, dict):
+            raise ValueError("Configuration must be a JSON object")
+
+        for key in required_keys:
+            if key not in self.rules:
+                raise ValueError(f"Missing configuration key: {key}")
+
+            value = self.rules[key]
+
+            if (type(value) not in (int, float)
+                    or (isinstance(value, float)
+                        and not math.isfinite(value))):
+                raise ValueError(f"{key} must be a finite number")
+
+        weight_keys = [
+            "smallWeightLimit",
+            "mediumWeightLimit",
+            "inspectionWeightLimit"
+        ]
+
+        for key in weight_keys:
+            if not 0 < self.rules[key] <= self.MAX_WEIGHT:
+                raise ValueError(f"{key} must be between 0 and 70 lb")
+
+        if self.rules["smallThicknessLimit"] <= 0:
+            raise ValueError("smallThicknessLimit must be positive")
+
+        if self.rules["scaleTolerance"] < 0:
+            raise ValueError("scaleTolerance cannot be negative")
+
+        if (self.rules["smallWeightLimit"]
+                > self.rules["mediumWeightLimit"]):
+            raise ValueError(
+                "smallWeightLimit cannot exceed mediumWeightLimit"
+            )
+
+        if (self.rules["scaleTolerance"]
+                > self.rules["inspectionWeightLimit"]):
+            raise ValueError(
+                "scaleTolerance cannot exceed inspectionWeightLimit"
+            )
+
     # FR-09, CON-01: validate weight
     def validate_weight(self, weight):
-        return math.isfinite(weight) and 0 < weight <= self.MAX_WEIGHT
+        return (
+            type(weight) in (int, float)
+            and 0 < weight <= self.MAX_WEIGHT
+            and math.isfinite(weight)
+        )
 
     # FR-04: determine size class
     def classify(self, weight, thickness):
         if not self.validate_weight(weight):
             raise ValueError("Invalid book weight")
 
-        if not math.isfinite(thickness) or thickness <= 0:
+        if (type(thickness) not in (int, float)
+                or thickness <= 0
+                or (isinstance(thickness, float)
+                    and not math.isfinite(thickness))):
             raise ValueError("Invalid book thickness")
 
         if (weight <= self.rules["smallWeightLimit"]
