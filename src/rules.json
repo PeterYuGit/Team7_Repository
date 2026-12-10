@@ -1,0 +1,7 @@
+{
+    "smallWeightLimit": 1.0,
+    "smallThicknessLimit": 1.0,
+    "mediumWeightLimit": 3.0,
+    "inspectionWeightLimit": 5.0,
+    "scaleTolerance": 0.05
+}
