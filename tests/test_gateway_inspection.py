@@ -1,4 +1,4 @@
-"""Record Gateway inspection calls and record view, T-GI-01 to T-GI-16.
+"""Record Gateway inspection calls and record view, T-GI-01 to T-GI-19.
 
 Owner: Ahmet Keles.
 
@@ -302,6 +302,94 @@ class RecordViewTests(unittest.TestCase):
         duplicated["r9"] = {"order_number": "A1", "title": "Copy"}
         with self.assertRaises(RecordStoreError):
             RecordGateway(duplicated).view_by_order("A1")
+
+
+class RepackAfterFailedInspectionTests(unittest.TestCase):
+    """Regression tests for report KD-08 (found in the PR #27 review)."""
+
+    def test_gi17_failed_book_repacked_lighter_still_needs_a_pass(self):
+        # Oracle: FR-13 acceptance criterion, "a flagged book cannot be marked
+        # ready to ship until Pass is recorded"; UC-03 postcondition, "a failed
+        # book stays blocked"; Q4 assumption, a failed book is returned for
+        # repackaging through UC-01.
+        gateway, packing, inspection = station()
+        pack(packing, "A1", 6.0)
+        inspection.record_result("r1", "Fail", "R. Inspector")
+
+        pack(packing, "A1", 4.0)      # repacked at 5.0 lb or under
+        saved = gateway.get_saved("r1")
+        self.assertEqual(saved["weight_lb"], 4.0)
+        self.assertEqual(saved["inspection_status"], "Awaiting inspection")
+        self.assertEqual(saved["shipping_status"], "Blocked")
+        self.assertIs(saved["needs_repackaging"], False)
+        self.assertFalse(is_ready_to_ship(saved["inspection_status"]))
+        self.assertEqual([b.record_id for b in inspection.list_awaiting().books], ["r1"])
+        self.assertEqual(gateway.view_by_order("A1").inspection_status,
+                         "Awaiting inspection")
+
+    def test_gi18_repacked_book_is_released_by_a_new_pass(self):
+        # Oracle: FR-13; UC-03 step (6), Pass marks the book ready to ship.
+        gateway, packing, inspection = station()
+        pack(packing, "A1", 6.0)
+        inspection.record_result("r1", "Fail", "First Inspector")
+        pack(packing, "A1", 4.0)
+        out = inspection.record_result("r1", "Pass", "Second Inspector")
+        self.assertEqual(out.status, RESULT_SAVED)
+        self.assertTrue(out.ready_to_ship)
+        saved = gateway.get_saved("r1")
+        self.assertEqual((saved["inspection_status"], saved["shipping_status"],
+                          saved["inspection_result"], saved["inspector"]),
+                         ("Passed", "Ready to ship", "Pass", "Second Inspector"))
+
+    def test_gi18_repacked_book_that_fails_again_stays_blocked(self):
+        # Oracle: UC-03 A2 and postcondition.
+        gateway, packing, inspection = station()
+        pack(packing, "A1", 6.0)
+        inspection.record_result("r1", "Fail", "R. Inspector")
+        pack(packing, "A1", 4.0)
+        inspection.record_result("r1", "Fail", "R. Inspector")
+        saved = gateway.get_saved("r1")
+        self.assertEqual((saved["inspection_status"], saved["shipping_status"]),
+                         ("Failed", "Blocked"))
+        self.assertIs(saved["needs_repackaging"], True)
+
+    def test_gi18_hold_survives_repeated_repacking(self):
+        # Oracle: FR-13, the hold lasts "until Pass is recorded"; UC-03
+        # postcondition. Packing the book a second or third time at 5.0 lb or
+        # under must not clear a hold that only a Pass may clear (requested in
+        # the PR #27 review).
+        gateway, packing, inspection = station()
+        pack(packing, "A1", 6.0)
+        inspection.record_result("r1", "Fail", "R. Inspector")
+        for weight in (4.0, 4.0, 3.5):
+            pack(packing, "A1", weight)
+            saved = gateway.get_saved("r1")
+            with self.subTest(weight=weight):
+                self.assertEqual(saved["inspection_status"], "Awaiting inspection")
+                self.assertEqual(saved["shipping_status"], "Blocked")
+                self.assertFalse(is_ready_to_ship(saved["inspection_status"]))
+        self.assertEqual([b.record_id for b in inspection.list_awaiting().books], ["r1"])
+        self.assertEqual(inspection.list_awaiting().books[0].weight_lb, 3.5)
+
+        out = inspection.record_result("r1", "Pass", "R. Inspector")
+        self.assertTrue(out.ready_to_ship)
+        pack(packing, "A1", 4.0)      # after the Pass the hold is gone
+        self.assertEqual(gateway.get_saved("r1")["inspection_status"], "Not required")
+
+    def test_gi19_books_that_never_failed_are_packed_as_before(self):
+        # Oracle: FR-08, a book at 5.0 lb or under is not flagged; FR-10. The
+        # hold applies only after a Fail, so ordinary packing and repacking a
+        # passed or never-inspected book are unchanged.
+        gateway, packing, inspection = station()
+        pack(packing, "A3", 4.0)                       # never flagged
+        self.assertEqual(gateway.get_saved("r3")["inspection_status"], "Not required")
+        pack(packing, "A2", 6.0)                       # flagged, not yet inspected
+        pack(packing, "A2", 4.0)                       # re-weighed before inspection
+        self.assertEqual(gateway.get_saved("r2")["inspection_status"], "Not required")
+        pack(packing, "A1", 6.0)
+        inspection.record_result("r1", "Pass", "R. Inspector")
+        pack(packing, "A1", 4.0)                       # repacked after a Pass
+        self.assertEqual(gateway.get_saved("r1")["inspection_status"], "Not required")
 
 
 if __name__ == "__main__":

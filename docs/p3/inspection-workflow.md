@@ -110,11 +110,13 @@ awaiting inspection, which the contract above did not require. See
   both exist, an inspector cannot use this in the running application.
 - A login or role check. Any caller can record a result; the inspector name is
   whatever the UI passes in (Q2, Q6).
-- What happens to a failed book after it is blocked. It is marked
-  `needs_repackaging` and nothing more (Q4). If the book is packed again at
-  5.0 lb or under, the gateway's `save_packing` sets its status to
-  `"Not required"`, which reads as ready to ship although the inspection
-  failed.
+- A full process for a failed book (Q4). It is blocked and marked
+  `needs_repackaging`. When it is packed again, the Record Gateway keeps it
+  held and puts it back on the awaiting list until a Pass is recorded,
+  whatever its new weight and however many times it is packed (KD-08, fixed
+  in the gateway; T-GI-17 to T-GI-19). The Packing Workflow's `confirm()`
+  outcome can still say `"Not required"` for such a book; the stored status
+  is the one to show.
 - Timeouts and saves with an unknown result. Only `RecordStoreError` is
   handled, the same limit as the Packing Workflow (report KD-03).
 - A single atomic "check and save" in the workflow itself. The not-awaiting
@@ -130,7 +132,7 @@ awaiting inspection, which the contract above did not require. See
 
 ```sh
 python -m unittest tests.test_inspection_workflow -v   # 24 tests, fake store
-python -m unittest tests.test_gateway_inspection -v    # 18 tests, through the Record Gateway
+python -m unittest tests.test_gateway_inspection -v    # 23 tests, through the Record Gateway
 python -m unittest discover -s tests -v                # whole suite
 python tools/mutate_inspection.py                      # mutation check, about 2 minutes
 ```
@@ -153,7 +155,7 @@ than one method, which is why there are 24 methods.
 | Result refused for a book not awaiting, or inspected already | T-IW-16 | FR-13; UC-03 postcondition |
 | Inspector name required; inspector and time saved | T-IW-17, 18 | 5.2.2 step 7; 5.1 Inspection |
 
-`tests/test_gateway_inspection.py` (T-GI-01 to T-GI-16, 18 methods) runs the
+`tests/test_gateway_inspection.py` (T-GI-01 to T-GI-19, 23 methods) runs the
 real Packing Workflow, Classification Rules, Record Gateway and Inspection
 Workflow together on synthetic records:
 
@@ -163,14 +165,15 @@ Workflow together on synthetic records:
 | Flagged book held until Pass; Fail keeps the hold; no second result | T-GI-05 to 08 | FR-13; UC-03 step (6), A2 | IT-08, IT-09 |
 | `save_inspection` contract; packing cannot write a result; refused save | T-GI-09 to 12 | Store contract above; FR-13; UC-03 A3 | |
 | Record view after packing and after inspection; unknown order; read-only | T-GI-13 to 16 | FR-15 acceptance criterion; P2 6.3 | IT-11 |
+| A failed book stays held through one or several repacks until a new Pass; books that never failed are unaffected | T-GI-17 to 19 | FR-13 acceptance criterion; UC-03 postcondition; FR-08 | |
 
 Results on Ahmet's machine (macOS, Python 3.13.5, 10 Dec 2026), branch
 `p3/ahmet-inspection-workflow` cut from `382fe9d`:
 
-- Whole suite at 2eb6e40: 137 of 137 passed in 5.094 s. 24 are the
-  Inspection Workflow tests, 18 are the gateway inspection tests, and the
-  other 95 are the existing tests, unchanged. (At 2794b5d, before the gateway
-  calls: 119 of 119 in 5.125 s.)
+- Whole suite with the KD-08 fix: 142 of 142 passed in 5.122 s. 24 are the
+  Inspection Workflow tests, 23 are the gateway inspection tests, and the
+  other 95 are the existing tests, unchanged. (At 2eb6e40: 137 of 137 in
+  5.094 s. At 2794b5d, before the gateway calls: 119 of 119 in 5.125 s.)
 - Mutation check, run at 2794b5d: 22 of 22 planted bugs detected, none
   skipped, broken or timed out. The bugs are hand-written in `tools/mutate_inspection.py`. The
   runner counts a test that errors as a detection as well as a failed

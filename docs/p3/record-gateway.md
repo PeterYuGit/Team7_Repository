@@ -77,10 +77,19 @@ Rules for these calls:
   `find_by_order` is already the packing lookup and returns a different
   shape.
 
-Known gap: if a book fails inspection and is packed again at 5.0 lb or under,
-`save_packing` sets its status to `"Not required"`, which reads as ready to
-ship although the inspection failed. What happens to a failed book is open
-question Q4, and `save_packing` was left as it was.
+Hold after a failed inspection (report KD-08, found and reproduced in the
+PR #27 review): once a Fail is saved, the record's shipping status is
+`"Blocked"`. While it is blocked, `save_packing` stores `"Awaiting inspection"`
+whatever status the update carries and clears the repackaging flag, so the
+book goes back on the inspector's list however many times it is packed and
+whatever its new weight. Only `save_inspection` with a Pass clears the hold
+(FR-13; UC-03 postcondition). This is the one change to `save_packing`; a
+record that never failed is saved exactly as before.
+
+Because of that hold, the status in the Packing Workflow's `confirm()` outcome
+can differ from what is stored: for a failed book repacked at 4 lb the outcome
+says `"Not required"` and the record says `"Awaiting inspection"`. Show the
+stored status from `view_by_order` after a save.
 
 ## Not built
 
@@ -96,7 +105,7 @@ question Q4, and `save_packing` was left as it was.
 
 ```sh
 python -m unittest tests.test_record_gateway -v       # 21 tests
-python -m unittest tests.test_gateway_inspection -v   # 18 tests, inspection calls and record view
+python -m unittest tests.test_gateway_inspection -v   # 23 tests, inspection calls, record view, hold after Fail
 ```
 
 Run from the repository root. Each test names its oracle in a comment. Some

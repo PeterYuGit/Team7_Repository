@@ -19,6 +19,9 @@ contract in docs/p3/inspection-workflow.md):
   with the fields FR-14 needs.
 - save_inspection writes an inspection result to a record that is still
   awaiting inspection, and raises RecordStoreError otherwise.
+- save_packing on a record that failed inspection keeps the book held, however
+  many times it is packed: its status becomes "Awaiting inspection" whatever
+  the update says, until save_inspection records a Pass (KD-08).
 
 Record view (added by Ahmet Keles for FR-15, UC-04):
 - view_by_order returns a read-only RecordView with the weight, packaging
@@ -137,7 +140,17 @@ class RecordGateway:
             raise RecordStoreError(
                 f"Invalid packaging_type {update['packaging_type']!r}.")
         # Validate everything first, then write once, so a bad update changes nothing.
-        self._rows[record_id].update({k: update[k] for k in REQUIRED_UPDATE_KEYS})
+        changes = {k: update[k] for k in REQUIRED_UPDATE_KEYS}
+        row = self._rows[record_id]
+        if row.get("inspection_status") == FAILED or row.get("shipping_status") == BLOCKED:
+            # A book that failed inspection stays held however many times it
+            # is packed again, whatever its new weight, until a Pass is
+            # recorded (FR-13; UC-03 postcondition; report KD-08). Only
+            # save_inspection sets or clears "Blocked", so the hold survives
+            # repeated packing. The book goes back on the inspector's list.
+            changes["inspection_status"] = AWAITING_INSPECTION
+            changes["needs_repackaging"] = False
+        row.update(changes)
 
     # ---------------------------------------------- inspection (UC-03)
 
