@@ -103,3 +103,48 @@ class ComponentWiringTests(unittest.TestCase):
         self.assertEqual(saved["inspection_status"], "Passed")
         self.assertEqual(saved["shipping_status"], "Ready to ship")
         self.assertEqual(inspection.list_awaiting().count, 0)
+
+    def test_record_review_reflects_saved_workflow_state(self):
+        packing, inspection, store = build_demo_components()
+
+        # Verify the initial unprocessed record.
+        initial = store.view_by_order("A100")
+        self.assertIsNotNone(initial)
+        self.assertIsNone(initial.weight_lb)
+        self.assertIsNone(initial.packaging_type)
+        self.assertIsNone(initial.inspection_status)
+
+        # Process a book requiring inspection.
+        record = packing.start("A100").record
+        measurements = Measurements(
+            6.0, 9.0, 6.0, 1.0, "manual"
+        )
+
+        preview = packing.preview(record, measurements)
+        self.assertEqual(preview.status, "ready")
+
+        confirmed = packing.confirm(preview.draft)
+        self.assertEqual(confirmed.status, "saved")
+
+        # Verify the saved record through the review interface.
+        reviewed = store.view_by_order("A100")
+        self.assertIsNotNone(reviewed)
+        self.assertEqual(reviewed.order_number, "A100")
+        self.assertEqual(reviewed.weight_lb, 6.0)
+        self.assertEqual(
+            reviewed.packaging_type, "Reinforced box"
+        )
+        self.assertEqual(reviewed.inspection_status, "Awaiting inspection")
+
+        # Verify that inspection updates the reviewed record.
+        result = inspection.record_result(
+            "R001", "Pass", "Demo Inspector"
+        )
+        self.assertTrue(result.ready_to_ship)
+
+        reviewed = store.view_by_order("A100")
+        self.assertEqual(reviewed.inspection_status, "Passed")
+        self.assertEqual(reviewed.weight_lb, 6.0)
+
+        # Verify an unknown order returns no record.
+        self.assertIsNone(store.view_by_order("UNKNOWN"))
