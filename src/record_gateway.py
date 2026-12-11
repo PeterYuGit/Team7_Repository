@@ -13,17 +13,40 @@ What the two public methods promise:
 - save_packing checks the update before writing and raises RecordStoreError
   on any definite failure.
 
+Inspection calls (added by Ahmet Keles for the Inspection Workflow, UC-03;
+contract in docs/p3/inspection-workflow.md):
+- list_awaiting returns the records whose status is "Awaiting inspection",
+  with the fields FR-14 needs.
+- save_inspection writes an inspection result to a record that is still
+  awaiting inspection, and raises RecordStoreError otherwise.
+
 Not handled: timeouts or saves with an unknown result (KD-03).
 """
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
-from src.packing_workflow import RecordStoreError  # move to src/models.py when agreed
+from src.inspection_workflow import (
+    BLOCKED, FAIL, FAILED, PASS, PASSED, READY_TO_SHIP,
+)
+from src.packing_workflow import AWAITING_INSPECTION, RecordStoreError  # move to src/models.py when agreed
 
 INSPECTION_STATUSES = ("Awaiting inspection", "Not required")
 PACKAGING_TYPES = ("Cardboard mailer", "Padded mailer", "Reinforced box")
 REQUIRED_UPDATE_KEYS = ("weight_lb", "length_in", "width_in", "thickness_in",
                         "packaging_type", "inspection_status", "override_reason")
+
+# What list_awaiting returns for each record, besides record_id (FR-14).
+AWAITING_FIELDS = ("order_number", "title", "weight_lb", "length_in", "width_in",
+                   "thickness_in", "packaging_type", "inspection_status")
+# What save_inspection requires (UC-03 scenario steps 7 and 8, A2).
+REQUIRED_INSPECTION_KEYS = ("inspection_result", "inspector", "inspection_time",
+                            "inspection_status", "shipping_status",
+                            "needs_repackaging")
+# The only two combinations an inspection result may be saved with.
+_INSPECTION_OUTCOMES = {
+    PASS: (PASSED, READY_TO_SHIP, False),
+    FAIL: (FAILED, BLOCKED, True),
+}
 
 _TRUE_TEXT = {"true", "t", "yes", "y", "1"}
 _FALSE_TEXT = {"false", "f", "no", "n", "0", ""}
@@ -91,6 +114,49 @@ class RecordGateway:
                 f"Invalid packaging_type {update['packaging_type']!r}.")
         # Validate everything first, then write once, so a bad update changes nothing.
         self._rows[record_id].update({k: update[k] for k in REQUIRED_UPDATE_KEYS})
+
+    # ---------------------------------------------- inspection (UC-03)
+
+    def list_awaiting(self) -> list:
+        """Records awaiting inspection, one dict each with record_id (FR-14)."""
+        awaiting = []
+        for rid, row in self._rows.items():
+            if row.get("inspection_status") != AWAITING_INSPECTION:
+                continue
+            missing = [k for k in AWAITING_FIELDS if row.get(k) is None]
+            if missing:
+                raise RecordStoreError(
+                    f"Record {rid} is missing: {', '.join(missing)}.")
+            entry = {"record_id": rid}
+            entry.update({k: row[k] for k in AWAITING_FIELDS})
+            awaiting.append(entry)
+        return awaiting
+
+    def save_inspection(self, record_id: str, update: dict) -> None:
+        if record_id not in self._rows:
+            raise RecordStoreError(f"No record {record_id} to update.")
+        missing = [k for k in REQUIRED_INSPECTION_KEYS if k not in update]
+        if missing:
+            raise RecordStoreError(f"Update is missing: {', '.join(missing)}.")
+        result = update["inspection_result"]
+        if result not in _INSPECTION_OUTCOMES:
+            raise RecordStoreError(f"Invalid inspection_result {result!r}.")
+        given = (update["inspection_status"], update["shipping_status"],
+                 update["needs_repackaging"])
+        if given != _INSPECTION_OUTCOMES[result]:
+            raise RecordStoreError(
+                f"A {result} result cannot be saved with {given!r}.")
+        for key in ("inspector", "inspection_time"):
+            if not isinstance(update[key], str) or not update[key].strip():
+                raise RecordStoreError(f"Update needs a non-empty {key}.")
+        # A result is saved only while the book is still awaiting inspection
+        # (FR-13). This also refuses a second result for the same book.
+        current = self._rows[record_id].get("inspection_status")
+        if current != AWAITING_INSPECTION:
+            raise RecordStoreError(
+                f"Record {record_id} is not awaiting inspection.")
+        # Validate everything first, then write once, as save_packing does.
+        self._rows[record_id].update({k: update[k] for k in REQUIRED_INSPECTION_KEYS})
 
     def get_saved(self, record_id: str) -> dict:
         """Test/demo helper: the stored row, as the Inspection side would see it."""
