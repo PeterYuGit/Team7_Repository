@@ -376,16 +376,18 @@ class RepackAfterFailedInspectionTests(unittest.TestCase):
         pack(packing, "A1", 4.0)      # after the Pass the hold is gone
         self.assertEqual(gateway.get_saved("r1")["inspection_status"], "Not required")
 
-    def test_gi19_books_that_never_failed_are_packed_as_before(self):
-        # Oracle: FR-08, a book at 5.0 lb or under is not flagged; FR-10. The
-        # hold applies only after a Fail, so ordinary packing and repacking a
-        # passed or never-inspected book are unchanged.
+    def test_gi19_only_unresolved_holds_survive_lighter_repacking(self):
+        # FR-08 governs new flags. FR-13 keeps every existing hold until Pass.
         gateway, packing, inspection = station()
         pack(packing, "A3", 4.0)                       # never flagged
         self.assertEqual(gateway.get_saved("r3")["inspection_status"], "Not required")
         pack(packing, "A2", 6.0)                       # flagged, not yet inspected
         pack(packing, "A2", 4.0)                       # re-weighed before inspection
-        self.assertEqual(gateway.get_saved("r2")["inspection_status"], "Not required")
+        saved = gateway.get_saved("r2")
+        self.assertEqual(saved["inspection_status"], "Awaiting inspection")
+        self.assertEqual(saved["shipping_status"], "Blocked")
+        self.assertFalse(is_ready_to_ship(saved["inspection_status"]))
+        self.assertTrue(inspection.record_result("r2", "Pass", "R. Inspector").ready_to_ship)
         pack(packing, "A1", 6.0)
         inspection.record_result("r1", "Pass", "R. Inspector")
         pack(packing, "A1", 4.0)                       # repacked after a Pass

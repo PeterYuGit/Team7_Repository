@@ -4,13 +4,19 @@ from argparse import ArgumentParser
 import sys
 
 from src.classification_rules import ClassificationRules
-from src.scale_reader import ScaleReader, SimulatedScale
+from src.scale_reader import ScaleReader, ScaleUnavailable, SimulatedScale
 from src.record_gateway import RecordGateway
 from src.packing_workflow import PackingWorkflow
 from src.inspection_workflow import InspectionWorkflow
+from src.station_ui import StationUI
 
 
-def build_demo_components() -> tuple[
+class _UnavailableDemoScale:
+    def read_weight(self) -> float:
+        raise ScaleUnavailable(ScaleUnavailable.SILENT, "demo")
+
+
+def build_demo_components(*, no_scale: bool = False) -> tuple[
     PackingWorkflow, InspectionWorkflow, RecordGateway
 ]:
     """Construct the packing station with synthetic demonstration data."""
@@ -35,8 +41,9 @@ def build_demo_components() -> tuple[
 
     rules = ClassificationRules()
 
-    scale = ScaleReader(
-        SimulatedScale(2.0, garble_rate=0, seed=1)
+    scale = (
+        _UnavailableDemoScale() if no_scale else
+        ScaleReader(SimulatedScale(2.0, garble_rate=0, seed=1))
     )
 
     store = RecordGateway(rows)
@@ -53,15 +60,19 @@ def build_demo_components() -> tuple[
 
 
 def main() -> int:
-    """Initialize the BookPack packing station."""
+    """Run the BookPack packing station."""
 
     parser = ArgumentParser(
         description="BookPack packing station"
     )
-    parser.parse_args()
+    parser.add_argument(
+        "--no-scale", action="store_true",
+        help="simulate an unavailable scale and enter weights manually",
+    )
+    args = parser.parse_args()
 
     try:
-        packing, inspection, store = build_demo_components()
+        packing, inspection, store = build_demo_components(no_scale=args.no_scale)
     except (OSError, ValueError) as exc:
         print(
             f"BookPack startup failed: {exc}",
@@ -69,9 +80,9 @@ def main() -> int:
         )
         return 1
 
-    print("BookPack packing station initialized.")
-    print("Demo mode: simulated scale and synthetic records.")
-    print("Station UI pending integration.")
+    scale_mode = "manual weight entry" if args.no_scale else "simulated scale"
+    print(f"Demo mode: {scale_mode} and synthetic records.")
+    StationUI(packing, inspection, store.view_by_order).run()
 
     return 0
 
