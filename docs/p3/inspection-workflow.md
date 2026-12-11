@@ -7,17 +7,18 @@ Owner: Ahmet Keles. Implements the Inspection Workflow component from
 
 ## Status
 
-Tested against a fake record store only. The Record Gateway does not provide
-the two calls this component needs yet (see "What the store must provide"),
-and there is no live shipping record system to connect to (open question Q5).
-It is not wired into `src/main.py` and the Station UI does not call it yet.
+Runs through the Record Gateway on synthetic, in-memory records: the gateway
+now provides the two calls this component needs (see "What the store must
+provide"). There is no live shipping record system to connect to (open
+question Q5). It is not wired into `src/main.py` and the Station UI does not
+call it yet.
 
 ## Wiring
 
 ```python
 from src.inspection_workflow import InspectionWorkflow
 
-inspection = InspectionWorkflow(store)          # store: see below
+inspection = InspectionWorkflow(store)          # store: the RecordGateway, see below
 # tests pass a fixed clock: InspectionWorkflow(store, clock=lambda: some_datetime)
 ```
 
@@ -85,10 +86,12 @@ The `update` passed to `save_inspection` always has these six keys:
 `RecordStoreError` is imported from `src/packing_workflow.py`, where it lives
 until the team moves shared types to `src/models.py`.
 
-To support this component the Record Gateway would need to add
-`list_awaiting()` and `save_inspection()`, and accept `"Passed"` and
-`"Failed"` as inspection statuses. Its `save_packing` currently allows only
-`"Awaiting inspection"` and `"Not required"`.
+`RecordGateway` in `src/record_gateway.py` provides both calls (commit
+bb920f1) and stores `"Passed"` and `"Failed"` through `save_inspection` only.
+Its `save_packing` still allows only `"Awaiting inspection"` and
+`"Not required"`. It also refuses a result for a record that is no longer
+awaiting inspection, which the contract above did not require. See
+[record-gateway.md](record-gateway.md).
 
 ## Decisions and where they come from
 
@@ -103,25 +106,31 @@ To support this component the Record Gateway would need to add
 
 ## Not built
 
-- The Record Gateway side of `list_awaiting` and `save_inspection`. Until it
-  exists, IT-08, IT-09 and IT-10 are covered at component level only, against
-  a fake store.
-- Wiring in `src/main.py` and any Station UI screen for the inspector.
+- Wiring in `src/main.py` and any Station UI screen for the inspector. Until
+  both exist, an inspector cannot use this in the running application.
 - A login or role check. Any caller can record a result; the inspector name is
   whatever the UI passes in (Q2, Q6).
 - What happens to a failed book after it is blocked. It is marked
-  `needs_repackaging` and nothing more (Q4).
+  `needs_repackaging` and nothing more (Q4). If the book is packed again at
+  5.0 lb or under, the gateway's `save_packing` sets its status to
+  `"Not required"`, which reads as ready to ship although the inspection
+  failed.
 - Timeouts and saves with an unknown result. Only `RecordStoreError` is
   handled, the same limit as the Packing Workflow (report KD-03).
-- Two inspectors recording a result for the same book at the same moment. The
-  not-awaiting check and the save are two separate calls to the store.
-- `RecordQuery` and FR-15 (viewing a record) belong to the Record Gateway and
-  Station UI, not to this component.
+- A single atomic "check and save" in the workflow itself. The not-awaiting
+  check and the save are two separate store calls. With the Record Gateway
+  this is safe, because `save_inspection` refuses a record that is no longer
+  awaiting inspection and the second inspector is told the result was not
+  saved (T-GI-11, T-GI-12). A different store would have to do the same.
+- FR-15 (viewing a record) is not part of this component. The Record Gateway
+  has a read-only `view_by_order` (commit 2eb6e40); showing it to an employee
+  needs the Station UI.
 
 ## Tests
 
 ```sh
-python -m unittest tests.test_inspection_workflow -v   # 24 tests
+python -m unittest tests.test_inspection_workflow -v   # 24 tests, fake store
+python -m unittest tests.test_gateway_inspection -v    # 18 tests, through the Record Gateway
 python -m unittest discover -s tests -v                # whole suite
 python tools/mutate_inspection.py                      # mutation check, about 2 minutes
 ```
@@ -144,13 +153,26 @@ than one method, which is why there are 24 methods.
 | Result refused for a book not awaiting, or inspected already | T-IW-16 | FR-13; UC-03 postcondition |
 | Inspector name required; inspector and time saved | T-IW-17, 18 | 5.2.2 step 7; 5.1 Inspection |
 
+`tests/test_gateway_inspection.py` (T-GI-01 to T-GI-16, 18 methods) runs the
+real Packing Workflow, Classification Rules, Record Gateway and Inspection
+Workflow together on synthetic records:
+
+| What is covered | Tests | Oracle source | Integration case |
+| --- | --- | --- | --- |
+| Books packed over 5.0 lb appear on the list with what packing saved | T-GI-01 to 04 | FR-14; FR-08; FR-10 | IT-10 |
+| Flagged book held until Pass; Fail keeps the hold; no second result | T-GI-05 to 08 | FR-13; UC-03 step (6), A2 | IT-08, IT-09 |
+| `save_inspection` contract; packing cannot write a result; refused save | T-GI-09 to 12 | Store contract above; FR-13; UC-03 A3 | |
+| Record view after packing and after inspection; unknown order; read-only | T-GI-13 to 16 | FR-15 acceptance criterion; P2 6.3 | IT-11 |
+
 Results on Ahmet's machine (macOS, Python 3.13.5, 10 Dec 2026), branch
 `p3/ahmet-inspection-workflow` cut from `382fe9d`:
 
-- Whole suite: 119 of 119 passed in 5.125 s. 24 are the Inspection Workflow
-  tests; the other 95 are the existing tests, unchanged.
-- Mutation check: 22 of 22 planted bugs detected, none skipped, broken or
-  timed out. The bugs are hand-written in `tools/mutate_inspection.py`. The
+- Whole suite at 2eb6e40: 137 of 137 passed in 5.094 s. 24 are the
+  Inspection Workflow tests, 18 are the gateway inspection tests, and the
+  other 95 are the existing tests, unchanged. (At 2794b5d, before the gateway
+  calls: 119 of 119 in 5.125 s.)
+- Mutation check, run at 2794b5d: 22 of 22 planted bugs detected, none
+  skipped, broken or timed out. The bugs are hand-written in `tools/mutate_inspection.py`. The
   runner counts a test that errors as a detection as well as a failed
   assertion, so this is a detection count, not an assertion-only score.
 

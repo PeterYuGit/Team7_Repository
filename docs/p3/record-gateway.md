@@ -43,10 +43,49 @@ Rules the gateway enforces:
 - Only `RecordStoreError` is raised for bad input, so the Packing Workflow
   never crashes on it.
 
+## Inspection calls and record view
+
+Added by Ahmet Keles for the Inspection Workflow (UC-03) and FR-15. The
+contract these calls meet is in [inspection-workflow.md](inspection-workflow.md).
+`find_by_order` and `save_packing` behave as described above.
+
+```python
+inspection = InspectionWorkflow(store)   # the same RecordGateway instance as packing
+view = store.view_by_order("A1")         # read-only RecordView, or None
+```
+
+| Call | Returns | Raises `RecordStoreError` when |
+| --- | --- | --- |
+| `list_awaiting()` | a list with one dict per record whose `inspection_status` is `"Awaiting inspection"`: `record_id`, `order_number`, `title`, `weight_lb`, `length_in`, `width_in`, `thickness_in`, `packaging_type`, `inspection_status` | an awaiting record is missing one of those fields |
+| `save_inspection(record_id, update)` | nothing | the record does not exist; any of the six update keys is missing; `inspection_result` is not `"Pass"` or `"Fail"`; the status, shipping status and repackaging flag do not match the result; `inspector` or `inspection_time` is blank; or the record is not awaiting inspection |
+| `view_by_order(order_number)` | `RecordView` (`order_number`, `title`, `weight_lb`, `packaging_type`, `inspection_status`) or `None` if no order matches. The last three are `None` until the book has been processed | more than one record has the order number, or a field (such as `title`) is missing |
+
+Rules for these calls:
+
+- A Pass is saved only as `"Passed"`, `"Ready to ship"`, not for repackaging.
+  A Fail is saved only as `"Failed"`, `"Blocked"`, for repackaging. Any other
+  combination is refused and nothing is written.
+- An inspection result is saved only while the record is still awaiting
+  inspection, so a second result for the same book is refused (FR-13).
+- `"Passed"` and `"Failed"` can only be written by `save_inspection`.
+  `save_packing` still accepts `"Awaiting inspection"` and `"Not required"`
+  only.
+- `view_by_order` changes nothing in the store, and a `RecordView` cannot be
+  edited.
+- `view_by_order` is the read-only call the interface proposal lists under
+  `RecordQuery` as `find_by_order`. It has its own name because
+  `find_by_order` is already the packing lookup and returns a different
+  shape.
+
+Known gap: if a book fails inspection and is packed again at 5.0 lb or under,
+`save_packing` sets its status to `"Not required"`, which reads as ready to
+ship although the inspection failed. What happens to a failed book is open
+question Q4, and `save_packing` was left as it was.
+
 ## Not built
 
-- `RecordQuery` (FR-15) and the methods the Inspection Workflow would need
-  (`list_awaiting`, `record_result`). They are not in the agreed contract.
+- A screen that shows the record view to an employee (FR-15 needs the
+  Station UI).
 - Timeouts and saves with an unknown result (KD-03). The in-memory backend
   cannot produce them.
 - A real client for the shipping record system (Q5).
@@ -56,7 +95,8 @@ Rules the gateway enforces:
 ## Tests
 
 ```sh
-python -m unittest tests.test_record_gateway -v   # 21 tests
+python -m unittest tests.test_record_gateway -v       # 21 tests
+python -m unittest tests.test_gateway_inspection -v   # 18 tests, inspection calls and record view
 ```
 
 Run from the repository root. Each test names its oracle in a comment. Some
