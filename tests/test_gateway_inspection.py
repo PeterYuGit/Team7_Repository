@@ -1,12 +1,14 @@
-"""Record Gateway inspection calls, T-GI-01 to T-GI-12. Owner: Ahmet Keles.
+"""Record Gateway inspection calls and record view, T-GI-01 to T-GI-16.
+
+Owner: Ahmet Keles.
 
 These run the real chain end to end over synthetic records: the Packing
 Workflow (with the real Classification Rules) saves a book through the Record
 Gateway, and the Inspection Workflow lists it and records Pass or Fail through
-the same gateway. They cover integration cases IT-08, IT-09 and IT-10 from
-docs/p3/integration-test-plan.md.
+the same gateway. They cover integration cases IT-08, IT-09, IT-10 and IT-11
+from docs/p3/integration-test-plan.md.
 
-Oracles: FR-13 and FR-14 (docs/p2/section-3-requirements.md), UC-03 and its
+Oracles: FR-13, FR-14 and FR-15 (docs/p2/section-3-requirements.md), UC-03 and its
 alternate flows (docs/p2/uc-03-inspect-flagged-book.md), and the store
 contract in docs/p3/inspection-workflow.md.
 """
@@ -20,7 +22,7 @@ from src.inspection_workflow import (
     InspectionWorkflow, is_ready_to_ship,
 )
 from src.packing_workflow import Measurements, PackingWorkflow, RecordStoreError
-from src.record_gateway import RecordGateway
+from src.record_gateway import RecordGateway, RecordView
 from src.scale_reader import ScaleReader, SimulatedScale
 
 FIXED_TIME = datetime(2026, 12, 10, 15, 30, tzinfo=timezone.utc)
@@ -244,6 +246,62 @@ class SaveInspectionContractTests(unittest.TestCase):
         self.assertEqual(out.status, SAVE_FAILED)
         self.assertFalse(out.ready_to_ship)
         self.assertEqual(gateway.get_saved("r1")["shipping_status"], "Blocked")
+
+
+class RecordViewTests(unittest.TestCase):
+
+    def test_gi13_processed_book_shows_weight_packaging_and_status(self):
+        # Oracle: FR-15 acceptance criterion, "after a book is processed,
+        # opening its record shows weight, packaging type, and inspection
+        # status"; Table 3.1 and FR-05 (0.8 lb, 0.9 in is Small, cardboard
+        # mailer); FR-08 (not over 5.0 lb, so not flagged). IT-11.
+        gateway, packing, _ = station()
+        pack(packing, "A3", 0.8, length=8.0, width=5.0, thickness=0.9)
+        view = gateway.view_by_order("A3")
+        self.assertIsInstance(view, RecordView)
+        self.assertEqual(
+            (view.order_number, view.title, view.weight_lb, view.packaging_type,
+             view.inspection_status),
+            ("A3", "Novel", 0.8, "Cardboard mailer", "Not required"))
+
+    def test_gi14_view_follows_the_inspection_status(self):
+        # Oracle: FR-15 (inspection status shown); FR-13 and UC-03 step (6).
+        gateway, packing, inspection = station()
+        pack(packing, "A1", 6.0)
+        self.assertEqual(gateway.view_by_order("A1").inspection_status,
+                         "Awaiting inspection")
+        inspection.record_result("r1", "Pass", "R. Inspector")
+        view = gateway.view_by_order("A1")
+        self.assertEqual((view.weight_lb, view.packaging_type, view.inspection_status),
+                         (6.0, "Reinforced box", "Passed"))
+
+    def test_gi15_unknown_order_and_unprocessed_record(self):
+        # Oracle: interface-proposal.md RecordQuery, a record view "including
+        # weight, packaging type, and inspection status when recorded"; a
+        # missing record is reported as missing, not as an error.
+        gateway, _, _ = station()
+        self.assertIsNone(gateway.view_by_order("ZZ"))
+        view = gateway.view_by_order("A2")
+        self.assertEqual((view.order_number, view.title), ("A2", "Dictionary"))
+        self.assertEqual((view.weight_lb, view.packaging_type, view.inspection_status),
+                         (None, None, None))
+
+    def test_gi16_view_is_read_only(self):
+        # Oracle: P2 6.3, RecordQuery is the read-only interface for UC-04.
+        gateway, packing, _ = station()
+        pack(packing, "A1", 6.0)
+        before = gateway.get_saved("r1")
+        view = gateway.view_by_order("A1")
+        with self.assertRaises(Exception):
+            view.inspection_status = "Passed"   # frozen: cannot be edited
+        self.assertEqual(gateway.get_saved("r1"), before)
+
+    def test_gi16_duplicate_order_number_is_an_error(self):
+        # Oracle: same rule as find_by_order in docs/p3/record-gateway.md.
+        duplicated = rows()
+        duplicated["r9"] = {"order_number": "A1", "title": "Copy"}
+        with self.assertRaises(RecordStoreError):
+            RecordGateway(duplicated).view_by_order("A1")
 
 
 if __name__ == "__main__":

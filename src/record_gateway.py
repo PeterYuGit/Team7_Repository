@@ -20,6 +20,10 @@ contract in docs/p3/inspection-workflow.md):
 - save_inspection writes an inspection result to a record that is still
   awaiting inspection, and raises RecordStoreError otherwise.
 
+Record view (added by Ahmet Keles for FR-15, UC-04):
+- view_by_order returns a read-only RecordView with the weight, packaging
+  type and inspection status, or None if no order matches.
+
 Not handled: timeouts or saves with an unknown result (KD-03).
 """
 from dataclasses import dataclass
@@ -60,6 +64,19 @@ class ShippingRecord:
     valuable: bool = False
 
 
+@dataclass(frozen=True)
+class RecordView:
+    """Read-only view of a shipping record for UC-04 (FR-15).
+
+    The last three fields are None until the book has been processed.
+    """
+    order_number: str
+    title: str
+    weight_lb: Optional[float] = None
+    packaging_type: Optional[str] = None
+    inspection_status: Optional[str] = None
+
+
 def to_bool(value: Any) -> bool:
     """Translate an external 'valuable' value to a real bool (KD-02, FR-16)."""
     if value is None:
@@ -84,14 +101,21 @@ class RecordGateway:
         # record_id -> external-format row (valuable may be bool/text/absent)
         self._rows: Dict[str, dict] = {k: dict(v) for k, v in (rows or {}).items()}
 
-    def find_by_order(self, order_number: str) -> Optional[ShippingRecord]:
+    def _match_order(self, order_number: str):
+        """(record_id, row) for the order, None if absent; raises on duplicates."""
         matches = [(rid, row) for rid, row in self._rows.items()
                    if row.get("order_number") == order_number]
         if not matches:
             return None
         if len(matches) > 1:
             raise RecordStoreError(f"More than one record for order {order_number}.")
-        rid, row = matches[0]
+        return matches[0]
+
+    def find_by_order(self, order_number: str) -> Optional[ShippingRecord]:
+        match = self._match_order(order_number)
+        if match is None:
+            return None
+        rid, row = match
         try:
             return ShippingRecord(record_id=rid,
                                   order_number=row["order_number"],
@@ -157,6 +181,23 @@ class RecordGateway:
                 f"Record {record_id} is not awaiting inspection.")
         # Validate everything first, then write once, as save_packing does.
         self._rows[record_id].update({k: update[k] for k in REQUIRED_INSPECTION_KEYS})
+
+    # ------------------------------------------- record view (UC-04, FR-15)
+
+    def view_by_order(self, order_number: str) -> Optional[RecordView]:
+        """Read-only view of a record; changes nothing in the store."""
+        match = self._match_order(order_number)
+        if match is None:
+            return None
+        rid, row = match
+        try:
+            return RecordView(order_number=row["order_number"],
+                              title=row["title"],
+                              weight_lb=row.get("weight_lb"),
+                              packaging_type=row.get("packaging_type"),
+                              inspection_status=row.get("inspection_status"))
+        except KeyError as exc:
+            raise RecordStoreError(f"Record {rid} is missing field {exc}.") from exc
 
     def get_saved(self, record_id: str) -> dict:
         """Test/demo helper: the stored row, as the Inspection side would see it."""
