@@ -23,6 +23,7 @@ class EntryPointTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("BookPack", result.stdout)
 
+
 class ComponentWiringTests(unittest.TestCase):
     def test_demo_records_are_available(self):
         packing, _, store = build_demo_components()
@@ -39,17 +40,13 @@ class ComponentWiringTests(unittest.TestCase):
         result = packing.capture_weight()
 
         self.assertEqual(result.status, "scale_ok")
-        self.assertAlmostEqual(
-            result.weight_lb, 2.0, delta=0.05
-        )
+        self.assertAlmostEqual(result.weight_lb, 2.0, delta=0.05)
 
     def test_packing_updates_shared_gateway(self):
-        packing, _,store = build_demo_components()
+        packing, _, store = build_demo_components()
 
         record = packing.start("A100").record
-        measurements = Measurements(
-            0.8, 9.0, 6.0, 1.0, "manual"
-        )
+        measurements = Measurements(0.8, 9.0, 6.0, 1.0, "manual")
 
         preview = packing.preview(record, measurements)
 
@@ -59,9 +56,7 @@ class ComponentWiringTests(unittest.TestCase):
             "Cardboard mailer",
         )
 
-        self.assertNotIn(
-            "packaging_type", store.get_saved("R001")
-        )
+        self.assertNotIn("packaging_type", store.get_saved("R001"))
 
         result = packing.confirm(preview.draft)
 
@@ -73,12 +68,8 @@ class ComponentWiringTests(unittest.TestCase):
         self.assertEqual(saved["length_in"], 9.0)
         self.assertEqual(saved["width_in"], 6.0)
         self.assertEqual(saved["thickness_in"], 1.0)
-        self.assertEqual(
-            saved["packaging_type"], "Cardboard mailer"
-        )
-        self.assertEqual(
-            saved["inspection_status"], "Not required"
-        )
+        self.assertEqual(saved["packaging_type"], "Cardboard mailer")
+        self.assertEqual(saved["inspection_status"], "Not required")
         self.assertIsNone(saved["override_reason"])
 
     def test_startup_failure_returns_nonzero(self):
@@ -93,9 +84,7 @@ class ComponentWiringTests(unittest.TestCase):
         packing, inspection, store = build_demo_components()
 
         record = packing.start("A100").record
-        measurements = Measurements(
-            6.0, 9.0, 6.0, 1.0, "manual"
-        )
+        measurements = Measurements(6.0, 9.0, 6.0, 1.0, "manual")
 
         preview = packing.preview(record, measurements)
         self.assertEqual(preview.status, "ready")
@@ -107,9 +96,7 @@ class ComponentWiringTests(unittest.TestCase):
         self.assertEqual(awaiting.count, 1)
         self.assertEqual(awaiting.books[0].record_id, "R001")
 
-        result = inspection.record_result(
-            "R001", "Pass", "Demo Inspector"
-        )
+        result = inspection.record_result("R001", "Pass", "Demo Inspector")
         self.assertTrue(result.ready_to_ship)
 
         saved = store.get_saved("R001")
