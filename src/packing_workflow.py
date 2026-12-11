@@ -126,6 +126,11 @@ class ConfirmOutcome:
     draft: PackingDraft
     saved_update: Optional[dict] = None
     message: str = ""
+    # On SAVE_FAILED after an override, the packaging the employee chose and
+    # their reason, so the UI can keep them and confirm again (UC-02 A4).
+    # Both are None when no override was attempted.
+    chosen_packaging: Optional[str] = None
+    override_reason: Optional[str] = None
 
 
 # ----------------------------------------------------------------- workflow
@@ -231,7 +236,9 @@ class PackingWorkflow:
             # UC-01 A7 / UC-02 A4: no success message, the draft is returned
             # so the UI can keep the entries on screen.
             return ConfirmOutcome(SAVE_FAILED, draft,
-                                  message=f"The record was not saved: {exc}")
+                                  message=f"The record was not saved: {exc}",
+                                  chosen_packaging=packaging if reason else None,
+                                  override_reason=reason)
         return ConfirmOutcome(SAVED, draft, saved_update=update,
                               message=f"Order {draft.order_number} processed.")
 

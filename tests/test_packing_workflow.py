@@ -381,12 +381,31 @@ class TestOverride(PackingTestCase):
         self.assertEqual(self.store.writes, [])
 
     def test_T_PW_24_override_save_failure(self):
-        """Oracle: UC-02 A4: override not saved, chosen type and reason kept."""
+        """Oracle: UC-02 A4: override not saved, the chosen type and reason are
+        kept, and confirming again with them saves the override (A4 rejoins
+        step 5)."""
         wf = self.make(fail_save=True)
-        draft = self.preview_ok(manual(0.8))
+        draft = self.preview_ok(manual(0.8))  # recommends Cardboard mailer
         out = wf.confirm(draft, "Padded mailer", "Damaged corner")
         self.assertEqual(out.status, SAVE_FAILED)
         self.assertEqual(self.store.writes, [])
+        self.assertEqual((out.chosen_packaging, out.override_reason),
+                         ("Padded mailer", "Damaged corner"))
+
+        self.store.fail_save = False
+        retry = wf.confirm(out.draft, out.chosen_packaging, out.override_reason)
+        self.assertEqual(retry.status, SAVED)
+        self.assertEqual(self.store.writes[0][1]["packaging_type"], "Padded mailer")
+        self.assertEqual(self.store.writes[0][1]["override_reason"], "Damaged corner")
+
+    def test_T_PW_28_failed_save_without_override_keeps_nothing_extra(self):
+        """Oracle: UC-01 A7: a failed save of the recommendation returns the
+        draft; no override values are invented (UC-02 A2: no override)."""
+        wf = self.make(fail_save=True)
+        out = wf.confirm(self.preview_ok(manual(0.8)))
+        self.assertEqual(out.status, SAVE_FAILED)
+        self.assertIsNone(out.chosen_packaging)
+        self.assertIsNone(out.override_reason)
 
 
 # ------------------------------------- integration with the real Scale Reader

@@ -60,6 +60,9 @@ MUTANTS = [
     ("and math.isfinite(value) and value > 0)", "and value > 0)", "infinite length/width accepted (NaN is already rejected by > 0)"),
     ('"override_reason": reason,', '"override_reason": override_reason,', "reason saved even when no override"),
     ("        self._store.save_packing(draft.record_id, update)\n", "        pass\n", "confirm never writes the record"),
+    ("                                  override_reason=reason)", "                                  override_reason=None)", "failed override save drops the reason"),
+    ("chosen_packaging=packaging if reason else None,", "chosen_packaging=None,", "failed override save drops the chosen packaging"),
+    ("chosen_packaging=packaging if reason else None,", "chosen_packaging=packaging,", "failed plain save reports an override"),
 ]
 
 _RAN_RE = re.compile(r"^Ran (\d+) tests? in ", re.MULTILINE)
