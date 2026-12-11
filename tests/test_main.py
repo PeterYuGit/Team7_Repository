@@ -25,7 +25,7 @@ class EntryPointTests(unittest.TestCase):
 
 class ComponentWiringTests(unittest.TestCase):
     def test_demo_records_are_available(self):
-        packing, store = build_demo_components()
+        packing, _, store = build_demo_components()
 
         result = packing.start("A100")
 
@@ -34,7 +34,7 @@ class ComponentWiringTests(unittest.TestCase):
         self.assertFalse(result.record.valuable)
 
     def test_simulated_scale_is_connected(self):
-        packing, _ = build_demo_components()
+        packing, _, _ = build_demo_components()
 
         result = packing.capture_weight()
 
@@ -44,7 +44,7 @@ class ComponentWiringTests(unittest.TestCase):
         )
 
     def test_packing_updates_shared_gateway(self):
-        packing, store = build_demo_components()
+        packing, _,store = build_demo_components()
 
         record = packing.start("A100").record
         measurements = Measurements(
@@ -88,3 +88,31 @@ class ComponentWiringTests(unittest.TestCase):
                 side_effect=ValueError("Invalid configuration"),
             ):
                 self.assertEqual(main(), 1)
+
+    def test_inspection_uses_shared_gateway(self):
+        packing, inspection, store = build_demo_components()
+
+        record = packing.start("A100").record
+        measurements = Measurements(
+            6.0, 9.0, 6.0, 1.0, "manual"
+        )
+
+        preview = packing.preview(record, measurements)
+        self.assertEqual(preview.status, "ready")
+
+        confirmed = packing.confirm(preview.draft)
+        self.assertEqual(confirmed.status, "saved")
+
+        awaiting = inspection.list_awaiting()
+        self.assertEqual(awaiting.count, 1)
+        self.assertEqual(awaiting.books[0].record_id, "R001")
+
+        result = inspection.record_result(
+            "R001", "Pass", "Demo Inspector"
+        )
+        self.assertTrue(result.ready_to_ship)
+
+        saved = store.get_saved("R001")
+        self.assertEqual(saved["inspection_status"], "Passed")
+        self.assertEqual(saved["shipping_status"], "Ready to ship")
+        self.assertEqual(inspection.list_awaiting().count, 0)

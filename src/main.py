@@ -1,4 +1,3 @@
-
 """Entry point for the BookPack packing station."""
 
 from argparse import ArgumentParser
@@ -8,9 +7,12 @@ from src.classification_rules import ClassificationRules
 from src.scale_reader import ScaleReader, SimulatedScale
 from src.record_gateway import RecordGateway
 from src.packing_workflow import PackingWorkflow
+from src.inspection_workflow import InspectionWorkflow
 
 
-def build_demo_components() -> tuple[PackingWorkflow, RecordGateway]:
+def build_demo_components() -> tuple[
+    PackingWorkflow, InspectionWorkflow, RecordGateway
+]:
     """Construct the packing station with synthetic demonstration data."""
 
     rows = {
@@ -32,9 +34,11 @@ def build_demo_components() -> tuple[PackingWorkflow, RecordGateway]:
     }
 
     rules = ClassificationRules()
+
     scale = ScaleReader(
         SimulatedScale(2.0, garble_rate=0, seed=1)
     )
+
     store = RecordGateway(rows)
 
     packing = PackingWorkflow(
@@ -43,24 +47,31 @@ def build_demo_components() -> tuple[PackingWorkflow, RecordGateway]:
         store=store,
     )
 
-    return packing, store
+    inspection = InspectionWorkflow(store)
+
+    return packing, inspection, store
 
 
 def main() -> int:
     """Initialize the BookPack packing station."""
 
-    parser = ArgumentParser(description="BookPack packing station")
+    parser = ArgumentParser(
+        description="BookPack packing station"
+    )
     parser.parse_args()
 
     try:
-        packing, store = build_demo_components()
+        packing, inspection, store = build_demo_components()
     except (OSError, ValueError) as exc:
-        print(f"BookPack startup failed: {exc}", file=sys.stderr)
+        print(
+            f"BookPack startup failed: {exc}",
+            file=sys.stderr,
+        )
         return 1
 
     print("BookPack packing station initialized.")
     print("Demo mode: simulated scale and synthetic records.")
-    print("Station UI and Inspection Workflow pending integration.")
+    print("Station UI pending integration.")
 
     return 0
 
