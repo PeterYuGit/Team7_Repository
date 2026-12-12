@@ -19,8 +19,10 @@ contract in docs/p3/inspection-workflow.md):
   with the fields FR-14 needs.
 - save_inspection writes an inspection result to a record that is still
   awaiting inspection, and raises RecordStoreError otherwise.
-- save_packing preserves an unresolved inspection hold across repacking and
-  blocks shipment whenever the saved state is "Awaiting inspection".
+- save_packing preserves unresolved inspection holds across repeated
+  repacking, regardless of the new weight, until save_inspection
+  records a Pass (KD-08). Shipment is blocked whenever the saved
+  inspection status is "Awaiting inspection".
 
 Record view (added by Ahmet Keles for FR-15, UC-04):
 - view_by_order returns a read-only RecordView with the weight, packaging
@@ -141,13 +143,15 @@ class RecordGateway:
         # Validate everything first, then write once, so a bad update changes nothing.
         changes = {k: update[k] for k in REQUIRED_UPDATE_KEYS}
         row = self._rows[record_id]
+        # Preserve unresolved inspection holds across repeated repacking,
+        # regardless of the new weight (FR-13; UC-03; KD-08).
         if (row.get("inspection_status") in (AWAITING_INSPECTION, FAILED)
                 or row.get("shipping_status") == BLOCKED):
             # Repacking a held book sends it to inspection even at a lower weight.
             changes["inspection_status"] = AWAITING_INSPECTION
             changes["needs_repackaging"] = False
         if changes["inspection_status"] == AWAITING_INSPECTION:
-            # A new hold also supersedes any shipping clearance from an earlier Pass.
+            # A new inspection hold supersedes any previous shipping clearance.
             changes["shipping_status"] = BLOCKED
         row.update(changes)
 
