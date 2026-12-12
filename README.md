@@ -1,6 +1,6 @@
 # BookPack
 
-BookPack helps bookstore staff weigh and measure books, choose packaging, and record inspection outcomes at the packing station. The Phase 1 entry point displays the setup status. Station workflows and external connections are pending integration.
+BookPack helps bookstore staff weigh and measure books, choose packaging, record inspection outcomes, and review shipping records. The terminal demo uses a simulated scale and synthetic records held in memory for the current session.
 
 ## Run locally
 
@@ -15,14 +15,19 @@ From the repository root, create and activate a virtual environment for your she
 | macOS Bash or Zsh | `python3 -m venv .venv` | `source .venv/bin/activate` |
 | Fish on Linux or macOS | `python3 -m venv .venv` | `source .venv/bin/activate.fish` |
 
-With the environment active, confirm the selected Python version, install the requirements, launch the scaffold, and run the tests. Check that the test output includes `test_module_launches_from_repository_root` and a nonzero test count.
+With the environment active, confirm the selected Python version, launch the station, and run the tests. The demo and tests use the Python standard library. Check that the test output includes `test_module_launches_from_repository_root` and a nonzero test count.
 
 ```sh
 python --version
-python -m pip install -r requirements.txt
 python -m src.main
 python -m unittest discover -s tests -v
 ```
+
+Use option **1** to pack order `A100`, `A101`, or `A102`. Press Enter at the weight prompt to accept the simulated reading, or type a weight in pounds. Enter a weight above 5.0 lb to create an inspection hold for the demo. Use option **2** to inspect an awaiting book, **3** to review its saved record, and **4** to exit.
+
+Run `python -m src.main --no-scale` to simulate an unavailable scale and enter weights manually.
+
+**Known FR-08 limitation.** Typing 5.0 lb while a scale reading of 5.0 lb is available can retain scale provenance and flag the book for inspection.
 
 ## Code coverage
 
@@ -38,7 +43,7 @@ python -m coverage report -m
 
 The `.coveragerc` configuration enables statement coverage, branch coverage, and subprocess measurement for application code under `src/`. Subprocess measurement is necessary because the entry-point smoke test launches BookPack in a separate Python process.
 
-A no-data-collected warning may occur in the parent test process because application code executes in the subprocess. Verify that the combined report contains application coverage data before accepting the results.
+The combined report includes tests that call the workflows directly and tests that launch the station in subprocesses.
 
 The initial scaffold measurement on December 3, 2026, using Coverage.py 7.18.0 on Linux produced:
 
@@ -57,12 +62,12 @@ Generated coverage artifacts are excluded from Git. Coverage.py is not required 
 
 - Prefer platform-independent Python APIs and dependencies that support all three target operating systems. Use `pathlib.Path` to build paths from the repository, application, or user configuration. Use explicit `encoding="utf-8"` for application text files and Python APIs for tasks that would otherwise require OS-specific shell commands.
 - Keep device discovery, serial I/O, and platform-specific disconnect handling inside the Scale Reader. The workflow receives a stable weight or an unavailable outcome and handles manual fallback through the P2 interface. [P2 architecture](docs/p2/section-6-architecture.md#63-component-view)
-- The CI workflow runs the `unittest` suite on pushes and pull requests with Python 3.12 and 3.14 on Ubuntu, Windows, and macOS. The suite currently checks the entry point. Check hosted results for the exact revision under review. [CI workflow](.github/workflows/ci.yml) · [GitHub Actions Python testing guide](https://docs.github.com/en/actions/tutorials/build-and-test-code/python)
+- The CI workflow runs the `unittest` suite on pushes and pull requests with Python 3.12 and 3.14 on Ubuntu, Windows, and macOS. Check hosted results for the exact revision under review. [CI workflow](.github/workflows/ci.yml) · [GitHub Actions Python testing guide](https://docs.github.com/en/actions/tutorials/build-and-test-code/python)
 
 ## Repository layout
 
-- `src/` holds the flat Python package. `src/main.py` is the entry point and will wire the station components together.
-- `tests/` holds automated checks. The Phase 1 smoke test runs the documented entry point.
+- `src/` holds the flat Python package. `src/main.py` wires the station components together.
+- `tests/` holds component, integration, and interactive station checks.
 - `docs/p3/interface-proposal.md` lists the planned component locations, ownership references, dependency boundaries, and contracts for team review.
 - `docs/p3/integration-test-plan.md` covers component integration, PR review, test evidence, and the clean-clone release procedure. [P3 integration and release plan](docs/p3/integration-test-plan.md)
 - `docs/p1/`, `docs/p2/`, and `spikes/` contain the project baseline and prototype evidence.

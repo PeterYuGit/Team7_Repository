@@ -3,10 +3,8 @@
 Owner: Lucas
 
 
-Presentation layer only. It shows menus, gathers and checks input, calls the
-Packing Workflow (start, capture_weight, preview, confirm) and displays the
-outcome messages it returns. Classification, validation of measurements and
-record saving all stay in the backend (UC-01, UC-02).
+Presentation layer for packing, inspection and saved-record review.
+Classification, measurement validation and record saving stay in the backend.
 
 Entries are kept on screen/in memory when something goes wrong:
 - a failed preview lets the employee correct the measurements, with the
@@ -16,39 +14,47 @@ Entries are kept on screen/in memory when something goes wrong:
 
 Run the demo from the repository root:
 
-    python -m src.station_ui              # simulated scale
-    python -m src.station_ui --no-scale   # scale unplugged: manual weight
+    python -m src.main              # simulated scale
+    python -m src.main --no-scale   # manual weight entry
 """
 #(created with coding assisstance from Claude)
 from __future__ import annotations
 
 import math
-import sys
 from typing import Callable, Optional
 
+from src.inspection_workflow import (
+    AwaitingBook, InspectionWorkflow, FAIL, PASS, RESULT_SAVED,
+    SAVE_FAILED as INSPECTION_SAVE_FAILED,
+)
 from src.packing_workflow import (
-    PackingWorkflow, Measurements, PackingDraft,
+    PackingWorkflow, Measurements, PackingDraft, RecordStoreError,
     PACKAGING_TYPES,
     FOUND,
     SCALE_OK,
     READY,
     SAVED, REASON_REQUIRED, UNKNOWN_PACKAGING, SAVE_FAILED,
 )
+from src.record_gateway import RecordView
 
 CANCEL_WORD = "q"
 
 
 class _Cancelled(Exception):
-    """The employee cancelled the current packing flow."""
+    """The employee cancelled the current flow."""
 
 
 class StationUI:
     """Terminal interface for the packing station."""
 
     def __init__(self, packing_service: PackingWorkflow,
+                 inspection_service: InspectionWorkflow,
+                 record_query: Callable[[str], Optional[RecordView]],
                  input_fn: Callable[[str], str] = input,
                  output_fn: Callable[..., None] = print):
         self.packing = packing_service
+        self.inspection = inspection_service
+        self._record_query = record_query
         self._in = input_fn
         self._out = output_fn
 
@@ -57,28 +63,29 @@ class StationUI:
     # ------------------------------------------------------------------
 
     def run(self) -> None:
+        actions = {"1": self._pack_flow, "2": self._inspect_flow,
+                   "3": self._review_flow}
         while True:
             self._out("\n=== BookPack Station ===")
             self._out("1. Pack a book")
-            self._out("2. Exit")
+            self._out("2. Inspect a book")
+            self._out("3. Review a shipping record")
+            self._out("4. Exit")
             try:
                 choice = self._in("Select an option: ").strip()
+                if choice == "4":
+                    self._out("Goodbye.")
+                    return
+                action = actions.get(choice)
+                if action is None:
+                    self._out("Invalid choice. Please enter 1 to 4.")
+                else:
+                    action()
+            except _Cancelled:
+                self._out("\nCancelled. Returning to the main menu.")
             except (EOFError, KeyboardInterrupt):
                 self._out("\nGoodbye.")
                 return
-
-            if choice == "1":
-                try:
-                    self._pack_flow()
-                except _Cancelled:
-                    self._out("\nPacking cancelled. Nothing was saved.")
-                except (EOFError, KeyboardInterrupt):
-                    self._out("\nPacking cancelled. Nothing was saved.")
-            elif choice == "2":
-                self._out("Goodbye.")
-                return
-            else:
-                self._out("Invalid choice. Please enter 1 or 2.")
 
     # ------------------------------------------------------------------
     # Packing flow (UC-01, UC-02)
@@ -225,9 +232,7 @@ class StationUI:
 
             if outcome.status == SAVED:
                 self._out(f"\n[Success] {outcome.message}")
-                update = outcome.saved_update or {}
-                self._out(f"Packaging: {update.get('packaging_type', draft.recommended_packaging)}")
-                self._out(f"Inspection: {update.get('inspection_status', '')}")
+                self._show_saved_record(draft.order_number)
                 return
 
             self._out(f"\n[Error] {outcome.message}")
@@ -266,6 +271,83 @@ class StationUI:
             self._out("Inspection:  required")
 
     # ------------------------------------------------------------------
+    # Inspection and record review (UC-03, UC-04)
+    # ------------------------------------------------------------------
+
+    def _inspect_flow(self) -> None:
+        self._out("\n--- Inspect a Book ---")
+        awaiting = self.inspection.list_awaiting()
+        self._out(awaiting.message)
+        if not awaiting.books:
+            return
+        for book in awaiting.books:
+            self._show_awaiting_book(book)
+
+        order_number = self._read("Enter an awaiting order number (blank to go back): ")
+        if not order_number:
+            return
+        for book in awaiting.books:
+            if book.order_number == order_number:
+                break
+        else:
+            self._out("That order is not awaiting inspection.")
+            return
+
+        selected = self.inspection.select_book(book.record_id)
+        self._out(selected.message)
+        if selected.book is None:
+            return
+        self._show_awaiting_book(selected.book)
+
+        result = self._read("Result (Pass/Fail, q to cancel): ").capitalize()
+        while result not in (PASS, FAIL):
+            result = self._read("Enter Pass or Fail (q to cancel): ").capitalize()
+        inspector = self._read("Inspector name (q to cancel): ")
+        while not inspector:
+            inspector = self._read("Enter the inspector's name (q to cancel): ")
+
+        while True:
+            outcome = self.inspection.record_result(book.record_id, result, inspector)
+            self._out(outcome.message)
+            if outcome.status == RESULT_SAVED:
+                self._show_saved_record(order_number)
+                return
+            if outcome.status != INSPECTION_SAVE_FAILED:
+                return
+            if self._read("Try saving the result again? (y/n): ").lower() != "y":
+                return
+
+    def _show_awaiting_book(self, book: AwaitingBook) -> None:
+        self._out(
+            f"{book.order_number} - {book.title} | {book.weight_lb:.2f} lb | "
+            f"{book.length_in:g} x {book.width_in:g} x {book.thickness_in:g} in | "
+            f"{book.packaging_type}"
+        )
+
+    def _review_flow(self) -> None:
+        self._out("\n--- Review a Shipping Record ---")
+        order_number = self._read("Enter order number (blank to go back): ")
+        if order_number:
+            self._show_saved_record(order_number)
+
+    def _show_saved_record(self, order_number: str) -> None:
+        try:
+            record = self._record_query(order_number)
+        except RecordStoreError as exc:
+            self._out(f"[Error] Could not read the shipping record: {exc}")
+            return
+        if record is None:
+            self._out(f"No shipping record found for order {order_number}.")
+            return
+        self._out(f"Order: {record.order_number} - {record.title}")
+        if record.weight_lb is None:
+            self._out("This record has no saved packing information.")
+            return
+        self._out(f"Weight: {record.weight_lb:.2f} lb")
+        self._out(f"Packaging: {record.packaging_type}")
+        self._out(f"Inspection: {record.inspection_status}")
+
+    # ------------------------------------------------------------------
     # Input helpers
     # ------------------------------------------------------------------
 
@@ -297,39 +379,7 @@ class StationUI:
             return value
 
 
-# ----------------------------------------------------------------------
-# Standalone demo (main.py will do the real wiring)
-# ----------------------------------------------------------------------
-
 if __name__ == "__main__":
-    import argparse
+    from src.main import main
 
-    from src.classification_rules import ClassificationRules
-    from src.record_gateway import RecordGateway
-    from src.scale_reader import (
-        ScaleReader, ScaleUnavailable, SimulatedScale,
-    )
-
-    parser = argparse.ArgumentParser(description="BookPack station UI demo")
-    parser.add_argument("--no-scale", action="store_true",
-                        help="simulate an unplugged scale (manual weight entry)")
-    args = parser.parse_args()
-
-    demo_rows = {
-        "rec_1": {"order_number": "123", "title": "The Great Gatsby", "valuable": "yes"},
-        "rec_2": {"order_number": "456", "title": "Dune", "valuable": False},
-    }
-
-    class _UnpluggedScale:
-        def read_weight(self) -> float:
-            raise ScaleUnavailable(ScaleUnavailable.SILENT, "demo")
-
-    scale = _UnpluggedScale() if args.no_scale else ScaleReader(SimulatedScale(2.0))
-
-    try:
-        workflow = PackingWorkflow(scale=scale, rules=ClassificationRules(),
-                                   store=RecordGateway(demo_rows))
-        StationUI(workflow).run()
-    except KeyboardInterrupt:
-        print("\nExiting.")
-        sys.exit(0)
+    raise SystemExit(main())
